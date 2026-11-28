@@ -1,0 +1,50 @@
+body {
+  background-color: #f8f9fa;
+}
+
+.jm-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+}
+
+.jm-table-wrap {
+  max-height: 70vh;
+}
+
+.jm-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  white-space: nowrap;
+}
+
+.jm-table td {
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.jm-option-list {
+  max-height: 16rem;
+  overflow-y: auto;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.75rem;
+  background-color: var(--bs-body-bg);
+}
+
+.jm-option-list .form-check {
+  margin-bottom: 0.25rem;
+}
+
+.jm-preview {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+}
+
+.jm-field-header {
+  gap: 0.5rem;
+}
+
+.jm-count {
+  font-variant-numeric: tabular-nums;
+}

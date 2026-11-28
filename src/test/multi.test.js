@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import {
+  combinationCount,
+  countMulti,
+  listMulti,
+  permutationCount,
+  resolveSizeRange,
+  selectUniverse,
+} from '../lib/enumerate/multi.js';
+
+const base = {
+  items: 'all',
+  sizeMode: 'all',
+  order: 'permutation',
+  includeEmpty: false,
+};
+
+describe('multi select engine', () => {
+  it('順列の件数を計算する', () => {
+    expect(permutationCount(3, 1)).toBe(3n);
+    expect(permutationCount(3, 2)).toBe(6n);
+    expect(permutationCount(3, 3)).toBe(6n);
+    expect(countMulti(3, base)).toBe(15n);
+    expect(permutationCount(10, 10)).toBe(3628800n);
+    expect(countMulti(10, base)).toBe(9864100n);
+  });
+
+  it('組合せの件数を計算する', () => {
+    expect(combinationCount(3, 1)).toBe(3n);
+    expect(combinationCount(3, 2)).toBe(3n);
+    expect(combinationCount(3, 3)).toBe(1n);
+    expect(countMulti(3, { ...base, order: 'combination' })).toBe(7n);
+  });
+
+  it('空選択を含められる', () => {
+    expect(countMulti(3, { ...base, includeEmpty: true })).toBe(16n);
+  });
+
+  it('選択数を固定できる', () => {
+    const multi = { ...base, sizeMode: 'fixed', size: 2 };
+    expect(countMulti(3, multi)).toBe(6n);
+    expect(resolveSizeRange(3, multi)).toEqual({ min: 2, max: 2 });
+    expect(() => resolveSizeRange(2, { ...multi, size: 3 })).toThrow(/超えています/);
+  });
+
+  it('順列の値を辞書順に生成する', () => {
+    const values = listMulti(['A', 'B', 'C'], { ...base, sizeMode: 'fixed', size: 2 });
+    expect(values).toEqual(['A,B', 'A,C', 'B,A', 'B,C', 'C,A', 'C,B']);
+  });
+
+  it('組合せの値を生成する', () => {
+    const values = listMulti(['A', 'B', 'C'], {
+      ...base,
+      sizeMode: 'fixed',
+      size: 2,
+      order: 'combination',
+    });
+    expect(values).toEqual(['A,B', 'A,C', 'B,C']);
+  });
+
+  it('空選択を先頭に追加する', () => {
+    const values = listMulti(['A'], { ...base, includeEmpty: true });
+    expect(values[0]).toBe('');
+    expect(values).toEqual(['', 'A']);
+  });
+
+  it('対象値を選択肢の順序で絞り込む', () => {
+    expect(selectUniverse(['A', 'B', 'C'], ['C', 'A'])).toEqual(['A', 'C']);
+    expect(selectUniverse(['A', 'B', 'C'], 'all')).toEqual(['A', 'B', 'C']);
+  });
+
+  it('値にカンマが含まれる場合はエラー', () => {
+    expect(() =>
+      listMulti(['A,B'], base, { fieldLabel: '品番' }),
+    ).toThrow(/カンマ/);
+  });
+
+  it('空の選択肢値はエラー', () => {
+    expect(() => listMulti([''], base, { fieldLabel: '品番' })).toThrow(/空/);
+  });
+
+  it('選択数が対象行数を超える場合はエラー', () => {
+    expect(() =>
+      listMulti(['A'], { ...base, sizeMode: 'fixed', size: 2 }, { fieldLabel: '品番' }),
+    ).toThrow(/超えています/);
+  });
+});

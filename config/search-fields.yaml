@@ -1,0 +1,78 @@
+version: 1
+
+defaults:
+  dateFormat: "yyyy/MM/dd"
+  minDate: "2000/01/01"
+  maxDate: "3000/01/01"
+  emptyLabel: "(未選択)"
+  maxCases: 100000
+  multiSelectEmpty: "empty"
+
+fields:
+  - id: date
+    label: 日付
+    param: date
+    type: calendar
+
+  - id: factory
+    label: 工場
+    param: factoryCd
+    type: dropdown
+    sql: |
+      SELECT FACTORY_CD AS value, FACTORY_NAME AS label
+      FROM M_FACTORY
+      WHERE DEL_FLG = '0'
+      ORDER BY FACTORY_CD
+
+  - id: part
+    label: 品番
+    param: HINBAN
+    type: multiSelect
+    args:
+      - name: factoryCd
+        from: factory
+        type: string
+    sql: |
+      SELECT PART_NO AS value, PART_NAME AS label
+      FROM M_PART
+      WHERE FACTORY_CD = @factoryCd
+        AND DEL_FLG = '0'
+      ORDER BY PART_NO
+
+  - id: category
+    label: 分類
+    param: BUNRUI
+    type: dropdown
+    args:
+      - name: hinbanList
+        from: part
+        type: string
+    sql: |
+      SELECT CATEGORY_CD AS value, CATEGORY_NAME AS label
+      FROM M_CATEGORY
+      WHERE CATEGORY_CD IN (
+        SELECT value FROM STRING_SPLIT(@hinbanList, ',')
+      )
+      ORDER BY CATEGORY_CD
+
+  - id: kbn
+    label: 区分
+    param: kbn
+    type: radio
+    options:
+      - { value: "0", label: 通常 }
+      - { value: "1", label: 特別 }
+
+  - id: status
+    label: 状態
+    param: status
+    type: radio
+    options:
+      - { value: "0", label: 未処理 }
+      - { value: "1", label: 処理中 }
+      - { value: "2", label: 完了 }
+
+  - id: onlyActive
+    label: 有効のみ
+    param: onlyActive
+    type: checkbox
