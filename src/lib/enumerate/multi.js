@@ -14,15 +14,28 @@ import { LimitError, SpecError } from '../errors.js';
  * @returns {{min: number, max: number}}
  */
 export function resolveSizeRange(n, multi) {
-  if (multi.sizeMode === 'fixed') {
-    const size = Number(multi.size);
-    if (!Number.isInteger(size) || size < 1) {
-      throw new SpecError(`選択数は1以上の整数で指定してください: ${String(multi.size)}`);
+  if (multi.sizeMode === 'range') {
+    const min = Number(multi.sizeMin);
+    const max = Number(multi.sizeMax);
+    if (!Number.isInteger(min) || min < 1) {
+      throw new SpecError(`選択数の下限は1以上の整数で指定してください: ${String(multi.sizeMin)}`);
     }
-    if (size > n) {
-      throw new SpecError(`選択数 ${size} が対象行数 ${n} を超えています`);
+    if (!Number.isInteger(max) || max < 1) {
+      throw new SpecError(`選択数の上限は1以上の整数で指定してください: ${String(multi.sizeMax)}`);
     }
-    return { min: size, max: size };
+    if (min > max) {
+      throw new SpecError(`選択数の下限 ${min} が上限 ${max} を超えています`);
+    }
+    // n=0 のとき、空選択は includeEmpty でのみ表現する（k=0 の順列/組合せは作らない）
+    if (n === 0) return { min: 1, max: 0 };
+    if (min > n) {
+      throw new SpecError(`選択数の下限 ${min} が対象行数 ${n} を超えています`);
+    }
+    // 上限が対象行数を超える場合は、対象行数までに丸める
+    return { min, max: Math.min(max, n) };
+  }
+  if (multi.sizeMode !== 'all') {
+    throw new SpecError(`選択数の指定モードが不正です: ${String(multi.sizeMode)}`);
   }
   // n=0 のとき、空選択は includeEmpty でのみ表現する（k=0 の順列/組合せは作らない）
   if (n === 0) return { min: 1, max: 0 };

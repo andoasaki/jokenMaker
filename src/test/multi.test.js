@@ -38,23 +38,41 @@ describe('multi select engine', () => {
     expect(countMulti(3, { ...base, includeEmpty: true })).toBe(16n);
   });
 
-  it('選択数を固定できる', () => {
-    const multi = { ...base, sizeMode: 'fixed', size: 2 };
+  it('選択数を範囲で指定できる', () => {
+    const multi = { ...base, sizeMode: 'range', sizeMin: 2, sizeMax: 3 };
+    expect(countMulti(5, multi)).toBe(80n);
+    expect(resolveSizeRange(5, multi)).toEqual({ min: 2, max: 3 });
+    expect(resolveSizeRange(3, { ...multi, sizeMax: 5 })).toEqual({ min: 2, max: 3 });
+    expect(() => resolveSizeRange(1, multi)).toThrow(/超えています/);
+    expect(() =>
+      resolveSizeRange(3, { ...multi, sizeMin: 3, sizeMax: 2 }),
+    ).toThrow(/上限/);
+  });
+
+  it('範囲指定の件数は下限〜上限の順列・組合せの合計になる', () => {
+    const multi = { ...base, sizeMode: 'range', sizeMin: 2, sizeMax: 2 };
     expect(countMulti(3, multi)).toBe(6n);
-    expect(resolveSizeRange(3, multi)).toEqual({ min: 2, max: 2 });
-    expect(() => resolveSizeRange(2, { ...multi, size: 3 })).toThrow(/超えています/);
+
+    const combination = { ...multi, order: 'combination' };
+    expect(countMulti(3, combination)).toBe(3n);
+    expect(countMulti(3, { ...combination, sizeMin: 1, sizeMax: 2 })).toBe(6n);
+  });
+
+  it('sizeMode が不正な場合はエラー', () => {
+    expect(() => resolveSizeRange(3, { ...base, sizeMode: 'fixed' })).toThrow(/不正/);
   });
 
   it('順列の値を辞書順に生成する', () => {
-    const values = listMulti(['A', 'B', 'C'], { ...base, sizeMode: 'fixed', size: 2 });
+    const values = listMulti(['A', 'B', 'C'], { ...base, sizeMode: 'range', sizeMin: 2, sizeMax: 2 });
     expect(values).toEqual(['A,B', 'A,C', 'B,A', 'B,C', 'C,A', 'C,B']);
   });
 
   it('組合せの値を生成する', () => {
     const values = listMulti(['A', 'B', 'C'], {
       ...base,
-      sizeMode: 'fixed',
-      size: 2,
+      sizeMode: 'range',
+      sizeMin: 2,
+      sizeMax: 2,
       order: 'combination',
     });
     expect(values).toEqual(['A,B', 'A,C', 'B,C']);
@@ -83,7 +101,7 @@ describe('multi select engine', () => {
 
   it('選択数が対象行数を超える場合はエラー', () => {
     expect(() =>
-      listMulti(['A'], { ...base, sizeMode: 'fixed', size: 2 }, { fieldLabel: '品番' }),
+      listMulti(['A'], { ...base, sizeMode: 'range', sizeMin: 2, sizeMax: 2 }, { fieldLabel: '品番' }),
     ).toThrow(/超えています/);
   });
 
@@ -109,8 +127,9 @@ describe('multi select engine', () => {
   it('行インデックスの組合せを生成する', () => {
     const indexes = listMultiIndexes(3, {
       ...base,
-      sizeMode: 'fixed',
-      size: 2,
+      sizeMode: 'range',
+      sizeMin: 2,
+      sizeMax: 2,
       order: 'combination',
     });
     expect(indexes).toEqual([

@@ -195,19 +195,33 @@ function normalizeDimensionSpec(dimension, raw, defaults) {
     }
 
     const sizeMode = multiInput.sizeMode ?? 'all';
-    if (sizeMode !== 'all' && sizeMode !== 'fixed') {
+    if (sizeMode !== 'all' && sizeMode !== 'range') {
       throw new SpecError(
         `条件「${dimension.label}」: sizeMode が不正です: ${String(sizeMode)}`,
       );
     }
 
-    /** @type {number|undefined} */
-    let size;
-    if (sizeMode === 'fixed') {
-      size = Number(multiInput.size);
-      if (!Number.isInteger(size) || size < 1) {
-        throw new SpecError(`条件「${dimension.label}」: 選択数は1以上の整数で指定してください`);
+    /** @type {{sizeMin: number, sizeMax: number}|null} */
+    let sizeRange = null;
+    if (sizeMode === 'range') {
+      const sizeMin = Number(multiInput.sizeMin);
+      const sizeMax = Number(multiInput.sizeMax);
+      if (!Number.isInteger(sizeMin) || sizeMin < 1) {
+        throw new SpecError(
+          `条件「${dimension.label}」: 選択数の下限は1以上の整数で指定してください`,
+        );
       }
+      if (!Number.isInteger(sizeMax) || sizeMax < 1) {
+        throw new SpecError(
+          `条件「${dimension.label}」: 選択数の上限は1以上の整数で指定してください`,
+        );
+      }
+      if (sizeMin > sizeMax) {
+        throw new SpecError(
+          `条件「${dimension.label}」: 選択数の下限が上限を超えています`,
+        );
+      }
+      sizeRange = { sizeMin, sizeMax };
     }
 
     const order = multiInput.order ?? 'permutation';
@@ -220,7 +234,7 @@ function normalizeDimensionSpec(dimension, raw, defaults) {
       multi: {
         items,
         sizeMode,
-        ...(sizeMode === 'fixed' ? { size } : {}),
+        ...(sizeRange || {}),
         order,
         includeEmpty: Boolean(multiInput.includeEmpty),
       },

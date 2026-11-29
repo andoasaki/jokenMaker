@@ -144,8 +144,9 @@ describe('api routes', () => {
             mode: 'multi',
             multi: {
               items: 'all',
-              sizeMode: 'fixed',
-              size: 2,
+              sizeMode: 'range',
+              sizeMin: 2,
+              sizeMax: 2,
               order: 'permutation',
               includeEmpty: false,
             },

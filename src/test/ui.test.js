@@ -14,6 +14,7 @@ describe('ui', () => {
     expect(html).toContain('パラメータ');
     expect(html).toContain('表示用');
     expect(html).toContain('グループ / パラメータ');
+    expect(html).toContain('範囲を指定');
     expect(html).toContain('CSVダウンロード（パラメータのみ）');
   });
 

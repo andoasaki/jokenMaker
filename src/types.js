@@ -111,8 +111,9 @@
 /**
  * @typedef {Object} MultiSpec
  * @property {'all'|string[]} items 複合キーの配列
- * @property {'all'|'fixed'} sizeMode
- * @property {number} [size]
+ * @property {'all'|'range'} sizeMode
+ * @property {number} [sizeMin] sizeMode が 'range' のときの選択数の下限
+ * @property {number} [sizeMax] sizeMode が 'range' のときの選択数の上限
  * @property {OrderMode} order
  * @property {boolean} includeEmpty
  */

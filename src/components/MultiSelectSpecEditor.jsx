@@ -82,7 +82,31 @@ export default function MultiSelectSpecEditor({
     }
   }, [n, multi]);
 
-  const fixedSize = multi.sizeMode === 'fixed' ? Number(multi.size || 1) : null;
+  const isRange = multi.sizeMode === 'range';
+  const maxSelectable = Math.max(n, 1);
+  const rangeMin = isRange ? Number(multi.sizeMin ?? 1) : null;
+  const rangeMax = isRange ? Number(multi.sizeMax ?? maxSelectable) : null;
+
+  const clampSize = (value) =>
+    Math.min(Math.max(Number(value) || 1, 1), maxSelectable);
+
+  const updateRangeMin = (value) => {
+    const min = clampSize(value);
+    updateMulti({
+      sizeMode: 'range',
+      sizeMin: min,
+      sizeMax: Math.max(min, clampSize(rangeMax ?? maxSelectable)),
+    });
+  };
+
+  const updateRangeMax = (value) => {
+    const max = clampSize(value);
+    updateMulti({
+      sizeMode: 'range',
+      sizeMin: Math.min(max, clampSize(rangeMin ?? 1)),
+      sizeMax: max,
+    });
+  };
 
   return (
     <div>
@@ -216,7 +240,7 @@ export default function MultiSelectSpecEditor({
               type="radio"
               name={`${target.id}-size`}
               id={`${target.id}-size-all`}
-              checked={multi.sizeMode !== 'fixed'}
+              checked={!isRange}
               onChange={() => updateMulti({ sizeMode: 'all' })}
             />
             <label className="form-check-label" htmlFor={`${target.id}-size-all`}>
@@ -228,49 +252,84 @@ export default function MultiSelectSpecEditor({
               className="form-check-input"
               type="radio"
               name={`${target.id}-size`}
-              id={`${target.id}-size-fixed`}
-              checked={multi.sizeMode === 'fixed'}
-              onChange={() => updateMulti({ sizeMode: 'fixed', size: 1 })}
+              id={`${target.id}-size-range`}
+              checked={isRange}
+              onChange={() =>
+                updateMulti({ sizeMode: 'range', sizeMin: 1, sizeMax: maxSelectable })
+              }
             />
-            <label className="form-check-label" htmlFor={`${target.id}-size-fixed`}>
-              個数を指定
+            <label className="form-check-label" htmlFor={`${target.id}-size-range`}>
+              範囲を指定
             </label>
           </div>
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary ms-2"
-            onClick={() => updateMulti({ sizeMode: 'fixed', size: n })}
+            onClick={() =>
+              updateMulti({
+                sizeMode: 'range',
+                sizeMin: maxSelectable,
+                sizeMax: maxSelectable,
+              })
+            }
             disabled={n === 0}
           >
             全件のみ（{n}個）
           </button>
         </div>
 
-        {multi.sizeMode === 'fixed' && (
-          <div className="col-4">
-            <label className="form-label small mb-1" htmlFor={`${target.id}-size-value`}>
-              選択数
-            </label>
-            <input
-              id={`${target.id}-size-value`}
-              type="number"
-              className="form-control"
-              min={1}
-              max={Math.max(n, 1)}
-              value={fixedSize ?? 1}
-              onChange={(event) =>
-                updateMulti({
-                  sizeMode: 'fixed',
-                  size: Math.max(1, Number(event.target.value) || 1),
-                })
-              }
-            />
-            {fixedSize !== null && fixedSize > n && (
-              <div className="form-text text-danger">
-                選択数が対象行数（{n}）を超えています
-              </div>
-            )}
-          </div>
+        {isRange && (
+          <>
+            <div className="col-6 col-sm-3">
+              <label className="form-label small mb-1" htmlFor={`${target.id}-size-min`}>
+                下限
+              </label>
+              <input
+                id={`${target.id}-size-min`}
+                type="number"
+                className="form-control"
+                min={1}
+                max={maxSelectable}
+                value={rangeMin ?? 1}
+                disabled={n === 0}
+                onChange={(event) => updateRangeMin(event.target.value)}
+              />
+            </div>
+            <div className="col-6 col-sm-3">
+              <label className="form-label small mb-1" htmlFor={`${target.id}-size-max`}>
+                上限
+              </label>
+              <input
+                id={`${target.id}-size-max`}
+                type="number"
+                className="form-control"
+                min={1}
+                max={maxSelectable}
+                value={rangeMax ?? 1}
+                disabled={n === 0}
+                onChange={(event) => updateRangeMax(event.target.value)}
+              />
+            </div>
+            <div className="col-12">
+              {n === 0 ? (
+                <div className="form-text">
+                  対象行が0件です。「空選択（0件）も含める」を選ぶと候補ができます。
+                </div>
+              ) : rangeMin > n ? (
+                <div className="form-text text-danger">
+                  下限が対象行数（{n}）を超えています。
+                </div>
+              ) : rangeMax > n ? (
+                <div className="form-text">
+                  上限が対象行数（{n}）を超えるため、最大 {n} 個として扱います。
+                </div>
+              ) : (
+                <div className="form-text">
+                  {rangeMin}〜{rangeMax} 個の組み合わせを生成します。
+                </div>
+              )}
+            </div>
+          </>
         )}
       </div>
 

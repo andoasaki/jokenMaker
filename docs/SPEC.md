@@ -301,7 +301,9 @@ JOIN M_KOUJYO K ON K.KOUJYO_CD = H.KOUJYO_CD
   "mode": "multi",
   "multi": {
     "items": "all",
-    "sizeMode": "all",
+    "sizeMode": "range",
+    "sizeMin": 2,
+    "sizeMax": 3,
     "order": "permutation",
     "includeEmpty": false
   }
@@ -311,11 +313,15 @@ JOIN M_KOUJYO K ON K.KOUJYO_CD = H.KOUJYO_CD
 | キー | 説明 |
 |---|---|
 | `items` | `"all"` または複合キーの配列 |
-| `sizeMode` | `"all"`（1〜n個）または `"fixed"`（`size` 個） |
-| `size` | `sizeMode: "fixed"` のときの選択数 |
+| `sizeMode` | `"all"`（1〜n個）または `"range"`（`sizeMin`〜`sizeMax` 個） |
+| `sizeMin` | `sizeMode: "range"` のときの選択数の下限（1以上） |
+| `sizeMax` | `sizeMode: "range"` のときの選択数の上限（`sizeMin` 以上） |
 | `order` | `"permutation"`（順序を区別）または `"combination"`（順序を無視） |
 | `includeEmpty` | 空選択を含めるか |
 
+- `sizeMode: "range"` で `sizeMax` が対象行数 `n` を超える場合は、`n` 個までに丸める
+- `sizeMin` が対象行数 `n` を超える場合はエラー
+- 対象行が0件の場合、`includeEmpty: true` のときのみ空選択の候補を作る
 - 選択対象は「行」の集合。項目数は件数に掛けない
 - 各パラメータ項目の値は、選択行の同じ列を選択順にカンマ結合
 - ラベル項目も同じ行から取得し、画面表示用にカンマ結合
@@ -620,7 +626,7 @@ TC000003,A,
 | calendar | 「固定日」または「範囲」＋繰り返し |
 | radio | 「すべて」または「個別」＋NULLを含める |
 | dropdown グループ | 1枚のカードにまとめる。パラメータ項目・ラベル項目を表示 |
-| multiSelect グループ | 1枚のカードにまとめる。対象行、選択数、順序、空選択 |
+| multiSelect グループ | 1枚のカードにまとめる。対象行、選択数（下限〜上限）、順序、空選択 |
 
 共有ドロップダウンのカード例:
 

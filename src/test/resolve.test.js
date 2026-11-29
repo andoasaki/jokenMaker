@@ -192,8 +192,9 @@ describe('resolve/count', () => {
         mode: 'multi',
         multi: {
           items: [options[0].value, options[1].value],
-          sizeMode: 'fixed',
-          size: 2,
+          sizeMode: 'range',
+          sizeMin: 2,
+          sizeMax: 2,
           order: 'permutation',
           includeEmpty: false,
         },
@@ -211,6 +212,33 @@ describe('resolve/count', () => {
     expect(rows[1].values.HINMEI).toBe('部品1,部品2');
     expect(rows[2].values.HINBAN).toBe('H002,H001');
     expect(rows[2].values.HINMEI).toBe('部品2,部品1');
+  });
+
+  it('複数選択の選択数範囲を指定できる', async () => {
+    const config = makeSharedMultiConfig();
+    const plan = buildPlan(config);
+    const specs = normalizeSpecs(config, {
+      'dd:D_MULTI': {
+        mode: 'multi',
+        multi: {
+          items: 'all',
+          sizeMode: 'range',
+          sizeMin: 2,
+          sizeMax: 2,
+          order: 'combination',
+          includeEmpty: false,
+        },
+      },
+      CHK: { mode: 'all' },
+    });
+    const ctx = makeContext(config);
+
+    // 3行から2個の組合せ 3通り × CHK2 = 6
+    expect(await countRows(plan, specs, ctx)).toBe(6n);
+
+    const { rows } = await collectRows(plan, specs, ctx, { offset: 0, limit: 10 });
+    expect(rows[0].values.HINBAN).toBe('H001,H002');
+    expect(rows[0].values.HINMEI).toBe('部品1,部品2');
   });
 
   it('複数選択の候補が多い場合も、件数計算では値を実体化しない', async () => {
@@ -290,13 +318,27 @@ describe('resolve/count', () => {
           mode: 'multi',
           multi: {
             items: 'all',
-            sizeMode: 'fixed',
-            size: 0,
+            sizeMode: 'range',
+            sizeMin: 0,
+            sizeMax: 1,
             order: 'permutation',
           },
         },
       }),
     ).toThrow(/1以上/);
+    expect(() =>
+      normalizeSpecs(config, {
+        'dd:D_HINBAN': {
+          mode: 'multi',
+          multi: {
+            items: 'all',
+            sizeMode: 'fixed',
+            size: 1,
+            order: 'permutation',
+          },
+        },
+      }),
+    ).toThrow(/sizeMode/);
     expect(() =>
       normalizeSpecs(config, { 'dd:D_KOUJYO': { mode: 'all', includeNull: true } }),
     ).toThrow(/NULLを含めることはできません/);
