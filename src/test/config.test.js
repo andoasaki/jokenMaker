@@ -1,150 +1,197 @@
 import { describe, expect, it } from 'vitest';
+import { buildConfigFromRows } from '../lib/config/build.js';
 import { sanitizeConfig } from '../lib/config/sanitize.js';
-import { validateConfig } from '../lib/config/schema.js';
 import { ConfigError } from '../lib/errors.js';
-import { testDefaults } from './fixtures.js';
+import {
+  fieldRow,
+  dropdownRow,
+  makeOneShotConfig,
+  makeSharedMultiConfig,
+  makeTestConfig,
+  makeTestRows,
+  testDefaults,
+} from './fixtures.js';
 
-function validRaw() {
-  return {
-    version: 1,
-    defaults: { ...testDefaults },
-    fields: [
-      {
-        id: 'factory',
-        label: '工場',
-        param: 'factoryCd',
-        type: 'dropdown',
-        sql: 'SELECT 1 AS value, 1 AS label',
-      },
-      {
-        id: 'part',
-        label: '品番',
-        param: 'HINBAN',
-        type: 'multiSelect',
-        args: [{ name: 'factoryCd', from: 'factory' }],
-        sql: 'SELECT 1 AS value, 1 AS label',
-      },
-      {
-        id: 'category',
-        label: '分類',
-        param: 'BUNRUI',
-        type: 'dropdown',
-        args: [{ name: 'hinbanList', from: 'part' }],
-        sql: 'SELECT 1 AS value, 1 AS label',
-      },
-      {
-        id: 'kbn',
-        label: '区分',
-        param: 'kbn',
-        type: 'radio',
-        options: [
-          { value: '0', label: '通常' },
-          { value: '1', label: '特別' },
-        ],
-      },
-      { id: 'flag', label: 'フラグ', param: 'flag', type: 'checkbox' },
-      { id: 'date', label: '日付', param: 'date', type: 'calendar' },
-    ],
-  };
+function build(rows) {
+  return buildConfigFromRows(rows.fields, rows.dropdowns, { ...testDefaults });
 }
 
-describe('config validation', () => {
-  it('正しい設定を読み込み、既定値を補完する', () => {
-    const config = validateConfig(validRaw());
-    expect(config.fields).toHaveLength(6);
-    const part = config.fields.find((field) => field.id === 'part');
-    expect(part.args).toHaveLength(1);
-    expect(part.args[0].type).toBe('string');
-    expect(part.nullable).toBe(false);
-    const category = config.fields.find((field) => field.id === 'category');
-    expect(category.args[0].type).toBe('string');
+describe('config build', () => {
+  it('パラメータ項目とラベル項目を読み込む', () => {
+    const config = makeTestConfig();
+
+    expect(config.fields.map((field) => field.id)).toEqual([
+      'ST_BI',
+      'KOUJYO_CD',
+      'KOUJYO',
+      'HINBAN',
+      'HINMEI',
+      'CHK',
+      'RAD',
+    ]);
+
+    const factory = config.fields.find((field) => field.id === 'KOUJYO');
+    expect(factory.isParameter).toBe(false);
+    expect(factory.dropdownId).toBe('D_KOUJYO');
+
+    const rad = config.dimensions.find((dimension) => dimension.id === 'RAD');
+    expect(rad.options.map((option) => option.value)).toEqual(['0', '1', '2']);
+    expect(rad.options.map((option) => option.label)).toEqual(['A', 'B', 'C']);
+
+    const chk = config.fields.find((field) => field.id === 'CHK');
+    expect(chk.optionLabels).toEqual(['yes', 'no']);
+  });
+
+  it('共有ドロップダウンを1ディメンションにグループ化する', () => {
+    const config = makeTestConfig();
+
+    const factory = config.dimensions.find((dimension) => dimension.id === 'dd:D_KOUJYO');
+    expect(factory.kind).toBe('dropdownGroup');
+    expect(factory.type).toBe('dropdown');
+    expect(factory.parameterFieldIds).toEqual(['KOUJYO_CD']);
+    expect(factory.labelFieldIds).toEqual(['KOUJYO']);
+    expect(factory.keyFieldIds).toEqual(['KOUJYO_CD']);
+    expect(factory.nullable).toBe(false);
+    expect(factory.args).toEqual([]);
+
+    const hinban = config.dimensions.find((dimension) => dimension.id === 'dd:D_HINBAN');
+    expect(hinban.type).toBe('multiSelect');
+    expect(hinban.parameterFieldIds).toEqual(['HINBAN']);
+    expect(hinban.labelFieldIds).toEqual(['HINMEI']);
+    expect(hinban.nullable).toBe(true);
+    expect(hinban.args).toEqual([
+      { name: 'KOUJYO_CD', from: 'KOUJYO_CD', type: 'varchar' },
+    ]);
+  });
+
+  it('複合キーは表示順ではなく field_id 順で正規化する', () => {
+    const config = makeOneShotConfig();
+    const group = config.dimensions.find((dimension) => dimension.id === 'dd:D_ALL');
+
+    expect(group.parameterFieldIds).toEqual(['KOUJYO_CD', 'HKN_CD']);
+    expect(group.keyFieldIds).toEqual(['HKN_CD', 'KOUJYO_CD']);
+    expect(group.labelFieldIds).toEqual(['KOUJYO', 'HKN']);
+  });
+
+  it('複数選択の共有グループも1ディメンションにする', () => {
+    const config = makeSharedMultiConfig();
+    const group = config.dimensions.find((dimension) => dimension.id === 'dd:D_MULTI');
+    expect(group.type).toBe('multiSelect');
+    expect(group.parameterFieldIds).toEqual(['HINBAN']);
+    expect(group.labelFieldIds).toEqual(['HINMEI']);
   });
 
   it('クライアント向け設定からSQLを除去する', () => {
-    const config = validateConfig(validRaw());
-    const sanitized = sanitizeConfig(config);
-    for (const field of sanitized.fields) {
-      expect(Object.prototype.hasOwnProperty.call(field, 'sql')).toBe(false);
+    const sanitized = sanitizeConfig(makeOneShotConfig());
+    for (const dimension of sanitized.dimensions) {
+      expect(Object.prototype.hasOwnProperty.call(dimension, 'sql')).toBe(false);
     }
-    const part = sanitized.fields.find((field) => field.id === 'part');
-    expect(part.hasArgs).toBe(true);
+    const group = sanitized.dimensions.find((dimension) => dimension.id === 'dd:D_ALL');
+    expect(group.hasArgs).toBe(false);
+    expect(group.parameterFieldIds).toEqual(['KOUJYO_CD', 'HKN_CD']);
+    expect(group.labelFieldIds).toEqual(['KOUJYO', 'HKN']);
+    const field = sanitized.fields.find((item) => item.id === 'KOUJYO');
+    expect(field.isParameter).toBe(false);
   });
 
-  it('ラジオの値が連番でない場合はエラー', () => {
-    const raw = validRaw();
-    raw.fields[3].options = [
-      { value: '1', label: '特別' },
-      { value: '0', label: '通常' },
-    ];
-    expect(() => validateConfig(raw)).toThrow(ConfigError);
+  it('field_id の重複はエラー', () => {
+    const rows = makeTestRows();
+    rows.fields[1].field_id = 'ST_BI';
+    expect(() => build(rows)).toThrow(ConfigError);
   });
 
-  it('引数型が親項目と合わない場合はエラー', () => {
-    const raw = validRaw();
-    raw.fields[1].args = [{ name: 'flag', from: 'flag', type: 'decimal' }];
-    expect(() => validateConfig(raw)).toThrow(ConfigError);
+  it('dropdown_id の重複はエラー', () => {
+    const rows = makeTestRows();
+    rows.dropdowns.push({ ...rows.dropdowns[0] });
+    expect(() => build(rows)).toThrow(ConfigError);
   });
 
-  it('依存関係が循環している場合はエラー', () => {
-    const raw = validRaw();
-    raw.fields.push(
-      {
-        id: 'x',
-        label: 'X',
-        param: 'x',
-        type: 'dropdown',
-        args: [{ name: 'y', from: 'y', type: 'string' }],
-        sql: 'SELECT 1 AS value, 1 AS label',
-      },
-      {
-        id: 'y',
-        label: 'Y',
-        param: 'y',
-        type: 'dropdown',
-        args: [{ name: 'x', from: 'x', type: 'string' }],
-        sql: 'SELECT 1 AS value, 1 AS label',
-      },
+  it('同じグループに dropdown と multiSelect が混在するとエラー', () => {
+    const rows = makeTestRows();
+    rows.fields[2].field_type = 'multiSelect';
+    expect(() => build(rows)).toThrow(/混在/);
+  });
+
+  it('ラベル項目は dropdown / multiSelect グループのみ', () => {
+    const rows = makeTestRows();
+    rows.fields.push(
+      fieldRow({
+        field_id: 'LABEL_ONLY',
+        label: '表示のみ',
+        is_parameter: null,
+        display_order: 8,
+        field_type: 'checkbox',
+      }),
     );
-    try {
-      validateConfig(raw);
-      expect.fail('エラーになるはず');
-    } catch (error) {
-      expect(error).toBeInstanceOf(ConfigError);
-      expect(error.details.some((detail) => detail.includes('循環'))).toBe(true);
-    }
+    expect(() => build(rows)).toThrow(/ラベル項目/);
   });
 
-  it('SELECT以外のSQLはエラー', () => {
-    const raw = validRaw();
-    raw.fields[0].sql = 'UPDATE M_FACTORY SET NAME = 1';
-    expect(() => validateConfig(raw)).toThrow(ConfigError);
+  it('非ドロップダウン項目に dropdown_id は指定できない', () => {
+    const rows = makeTestRows();
+    rows.fields[5].dropdown_id = 'D_KOUJYO';
+    expect(() => build(rows)).toThrow(/dropdown_id/);
   });
 
-  it('複数ステートメントはエラー', () => {
-    const raw = validRaw();
-    raw.fields[0].sql = 'SELECT 1 AS value, 1 AS label; SELECT 2';
-    expect(() => validateConfig(raw)).toThrow(ConfigError);
+  it('dropdown_id の参照先がない場合はエラー', () => {
+    const rows = makeTestRows();
+    rows.fields[1].dropdown_id = 'D_UNKNOWN';
+    expect(() => build(rows)).toThrow(/設定がありません/);
   });
 
-  it('ID・パラメータ名の重複はエラー', () => {
-    const raw = validRaw();
-    raw.fields[1].id = 'factory';
-    expect(() => validateConfig(raw)).toThrow(ConfigError);
-
-    const raw2 = validRaw();
-    raw2.fields[1].param = 'factoryCd';
-    expect(() => validateConfig(raw2)).toThrow(ConfigError);
+  it('自己依存はエラー', () => {
+    const rows = makeTestRows();
+    rows.dropdowns[1].arg_field_ids = 'HINBAN';
+    expect(() => build(rows)).toThrow(/自身の項目/);
   });
 
-  it('参照先が存在しない場合はエラー', () => {
-    const raw = validRaw();
-    raw.fields[1].args[0].from = 'unknown';
-    expect(() => validateConfig(raw)).toThrow(ConfigError);
+  it('ラベル項目を引数にするとエラー', () => {
+    const rows = makeTestRows();
+    rows.dropdowns[1].arg_field_ids = 'KOUJYO';
+    expect(() => build(rows)).toThrow(/パラメータ項目ではありません/);
   });
 
-  it('ラジオの選択肢数が範囲外の場合はエラー', () => {
-    const raw = validRaw();
-    raw.fields[3].options = [{ value: '0', label: '通常' }];
-    expect(() => validateConfig(raw)).toThrow(ConfigError);
+  it('パラメータ項目の nullable 不一致はエラー', () => {
+    const rows = {
+      fields: [
+        fieldRow({
+          field_id: 'A',
+          field_type: 'dropdown',
+          dropdown_id: 'D',
+          nullable: 0,
+        }),
+        fieldRow({
+          field_id: 'B',
+          field_type: 'dropdown',
+          dropdown_id: 'D',
+          nullable: 1,
+        }),
+      ],
+      dropdowns: [dropdownRow({ dropdown_id: 'D' })],
+    };
+    expect(() => build(rows)).toThrow(/nullable/);
+  });
+
+  it('ラベルの個数が不正な場合はエラー', () => {
+    const rows = makeTestRows();
+    rows.fields[6].option_labels = 'A';
+    expect(() => build(rows)).toThrow(/2〜4/);
+  });
+
+  it('radio(n) とラベル数が一致しない場合はエラー', () => {
+    const rows = makeTestRows();
+    rows.fields[6].field_type = 'radio(2)';
+    expect(() => build(rows)).toThrow(/一致しません/);
+  });
+
+  it('選択肢SQLがSELECT以外の場合はエラー', () => {
+    const rows = makeTestRows();
+    rows.dropdowns[0].option_sql = 'UPDATE M_KOUJYO SET X = 1';
+    expect(() => build(rows)).toThrow(ConfigError);
+  });
+
+  it('必須列が不足している場合はエラー', () => {
+    const rows = makeTestRows();
+    delete rows.fields[0].is_parameter;
+    expect(() => build(rows)).toThrow(/is_parameter/);
   });
 });

@@ -16,11 +16,63 @@ const config = {
     maxCases: 100000,
   },
   fields: [
-    { id: 'date', label: '日付', param: 'date', type: 'calendar' },
-    { id: 'factory', label: '工場', param: 'factoryCd', type: 'dropdown' },
-    { id: 'part', label: '品番', param: 'HINBAN', type: 'multiSelect' },
-    { id: 'flag', label: '有効のみ', param: 'onlyActive', type: 'checkbox' },
+    {
+      id: 'date',
+      label: '日付',
+      isParameter: true,
+      displayOrder: 1,
+      dataType: 'date',
+      type: 'calendar',
+      dropdownId: null,
+      optionLabels: null,
+      nullable: false,
+    },
+    {
+      id: 'factoryCd',
+      label: '工場',
+      isParameter: true,
+      displayOrder: 2,
+      dataType: 'varchar',
+      type: 'dropdown',
+      dropdownId: 'D_KOUJYO',
+      optionLabels: null,
+      nullable: false,
+    },
+    {
+      id: 'HINBAN',
+      label: '品番',
+      isParameter: true,
+      displayOrder: 3,
+      dataType: 'varchar',
+      type: 'multiSelect',
+      dropdownId: 'D_HINBAN',
+      optionLabels: null,
+      nullable: false,
+    },
+    {
+      id: 'HINMEI',
+      label: '品名',
+      isParameter: false,
+      displayOrder: 4,
+      dataType: 'varchar',
+      type: 'multiSelect',
+      dropdownId: 'D_HINBAN',
+      optionLabels: null,
+      nullable: false,
+    },
+    {
+      id: 'onlyActive',
+      label: '有効のみ',
+      isParameter: true,
+      displayOrder: 5,
+      dataType: 'varchar',
+      type: 'checkbox',
+      dropdownId: null,
+      optionLabels: ['yes', 'no'],
+      nullable: false,
+    },
   ],
+  dimensions: [],
 };
 
 describe('csv', () => {
@@ -33,19 +85,20 @@ describe('csv', () => {
     expect(csvEscape(undefined)).toBe('');
   });
 
-  it('ヘッダーをパラメータ名または表示名で作る', () => {
+  it('ヘッダーはパラメータ項目のみで作る', () => {
     expect(buildHeader(config, 'param')).toBe('caseId,date,factoryCd,HINBAN,onlyActive');
     expect(buildHeader(config, 'label')).toBe('caseId,日付,工場,品番,有効のみ');
   });
 
-  it('複数選択のカンマをクォートする', () => {
+  it('ラベル項目はCSVに含めない', () => {
     const row = {
       caseId: 'TC000001',
       values: {
         date: '2026/11/01',
-        factory: 'A',
-        part: 'HIN001,HIN002',
-        flag: 'Y',
+        factoryCd: 'A',
+        HINBAN: 'HIN001,HIN002',
+        HINMEI: '部品1,部品2',
+        onlyActive: 'Y',
       },
     };
     expect(buildCsvRow(row, config)).toBe(
@@ -58,9 +111,10 @@ describe('csv', () => {
       caseId: 'TC000001',
       values: {
         date: '2026/11/01',
-        factory: 'A',
-        part: '',
-        flag: null,
+        factoryCd: 'A',
+        HINBAN: '',
+        HINMEI: '',
+        onlyActive: null,
       },
     };
     expect(buildCsvRow(row, config)).toBe('TC000001,2026/11/01,A,,');

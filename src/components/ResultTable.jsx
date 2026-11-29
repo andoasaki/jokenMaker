@@ -7,7 +7,7 @@ function ValueCell({ field, value, emptyLabel }) {
     return <span className="text-secondary">{emptyLabel}</span>;
   }
 
-  if (field.type === 'multiSelect') {
+  if (field.type === 'multiSelect' && field.isParameter) {
     const parts = String(value).split(',');
     return (
       <span>
@@ -58,7 +58,12 @@ export default function ResultTable({
                 {config.fields.map((field) => (
                   <th scope="col" key={field.id}>
                     <div>{field.label}</div>
-                    <div className="small text-secondary fw-normal">{field.param}</div>
+                    <div className="small text-secondary fw-normal">
+                      {field.id}
+                      {!field.isParameter && (
+                        <span className="badge text-bg-light text-dark border ms-1">表示用</span>
+                      )}
+                    </div>
                   </th>
                 ))}
               </tr>

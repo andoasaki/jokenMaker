@@ -46,7 +46,7 @@ export default function CountSummary({ estimate, config }) {
     typeof estimate.total === 'number' ? estimate.total : Number(estimate.total);
   const overLimit = Number.isFinite(totalNumber) && totalNumber > estimate.maxCases;
   const warnings = estimate.warnings || [];
-  const fieldErrors = (estimate.fieldSummaries || []).filter((item) => item.error);
+  const dimensionErrors = (estimate.dimensionSummaries || []).filter((item) => item.error);
 
   return (
     <div className="mt-4">
@@ -119,7 +119,7 @@ export default function CountSummary({ estimate, config }) {
         <div className="card-header">項目ごとの候補数</div>
         <div className="card-body">
           <div className="d-flex flex-wrap gap-2">
-            {(estimate.fieldSummaries || []).map((item) => (
+            {(estimate.dimensionSummaries || []).map((item) => (
               <span
                 className={`badge border ${
                   item.error ? 'text-bg-danger' : 'text-bg-light text-dark'
@@ -132,12 +132,21 @@ export default function CountSummary({ estimate, config }) {
                   : item.error
                     ? 'エラー'
                     : formatCount(item.count)}
+                {Array.isArray(item.parameterFieldIds) && item.parameterFieldIds.length > 0 && (
+                  <span className="text-secondary ms-1">
+                    （{item.parameterFieldIds.join(' / ')}
+                    {Array.isArray(item.labelFieldIds) && item.labelFieldIds.length > 0
+                      ? ` / 表示: ${item.labelFieldIds.join(' / ')}`
+                      : ''}
+                    ）
+                  </span>
+                )}
               </span>
             ))}
           </div>
-          {fieldErrors.length > 0 && (
+          {dimensionErrors.length > 0 && (
             <ul className="small text-danger mt-2 mb-0">
-              {fieldErrors.map((item) => (
+              {dimensionErrors.map((item) => (
                 <li key={item.id}>
                   {item.label}: {item.error}
                 </li>

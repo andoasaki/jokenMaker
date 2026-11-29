@@ -27,9 +27,10 @@ export function csvEscape(value) {
  * @returns {string}
  */
 export function buildHeader(config, headerMode = 'param') {
+  const parameterFields = config.fields.filter((field) => field.isParameter);
   const columns = [
     'caseId',
-    ...config.fields.map((field) => (headerMode === 'label' ? field.label : field.param)),
+    ...parameterFields.map((field) => (headerMode === 'label' ? field.label : field.id)),
   ];
   return columns.map(csvEscape).join(',');
 }
@@ -41,6 +42,7 @@ export function buildHeader(config, headerMode = 'param') {
  * @returns {string}
  */
 export function buildCsvRow(row, config) {
-  const values = [row.caseId, ...config.fields.map((field) => row.values[field.id])];
+  const parameterFields = config.fields.filter((field) => field.isParameter);
+  const values = [row.caseId, ...parameterFields.map((field) => row.values[field.id])];
   return values.map(csvEscape).join(',');
 }

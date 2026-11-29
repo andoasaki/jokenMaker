@@ -1,5 +1,5 @@
 /**
- * 条件ケースの件数計算と列挙。
+ * 条件ケースの件数計算と列挙。ディメンション単位で展開する。
  */
 
 import { formatCaseId } from '../caseId.js';
@@ -10,6 +10,7 @@ import { resolveCandidateCount, resolveCandidates } from './resolve.js';
 /** @typedef {import('../../types.js').Specs} Specs */
 /** @typedef {import('../../types.js').EngineContext} EngineContext */
 /** @typedef {import('../../types.js').GeneratedRow} GeneratedRow */
+/** @typedef {import('../../types.js').Candidate} Candidate */
 
 /**
  * サフィックスの件数計算に影響する、既に割り当て済みの親項目を求める。
@@ -25,25 +26,25 @@ function computeSuffixRelevant(plan) {
     /** @type {Set<string>} */
     const set = new Set(result[i + 1] || []);
     for (let j = i; j < n; j += 1) {
-      const field = plan.order[j];
-      for (const parent of plan.deps.get(field.id) || []) {
-        const position = plan.position.get(parent);
-        if (position !== undefined && position < i) {
-          set.add(parent);
+      for (const arg of plan.order[j].args || []) {
+        const parentPosition = plan.fieldPosition.get(arg.from);
+        if (parentPosition !== undefined && parentPosition < i) {
+          set.add(arg.from);
         }
       }
     }
-    result[i] = [...set].sort(
-      (a, b) => (plan.position.get(a) || 0) - (plan.position.get(b) || 0),
-    );
+    result[i] = [...set].sort((a, b) => {
+      const pa = plan.fieldPosition.get(a) ?? 0;
+      const pb = plan.fieldPosition.get(b) ?? 0;
+      return pa - pb || a.localeCompare(b);
+    });
   }
 
   return result;
 }
 
 /**
- * 各項目の値が、後続の項目の候補に影響するか。
- * 影響しない場合は、部分木の件数を候補数で掛け算できる。
+ * ディメンションの値が、後続のディメンションの候補に影響するか。
  * @param {Plan} plan
  * @returns {boolean[]}
  */
@@ -52,9 +53,9 @@ function computeAffectsSuffix(plan) {
   const affects = new Array(n).fill(false);
 
   for (let i = 0; i < n; i += 1) {
-    const id = plan.order[i].id;
+    const fieldSet = new Set(plan.order[i].fieldIds);
     for (let j = i + 1; j < n; j += 1) {
-      if ((plan.deps.get(plan.order[j].id) || []).includes(id)) {
+      if ((plan.order[j].args || []).some((arg) => fieldSet.has(arg.from))) {
         affects[i] = true;
         break;
       }
@@ -73,7 +74,27 @@ function encodeValue(value) {
 }
 
 /**
- * 件数を返す。条件付き項目は親の割り当てごとに再帰集計し、部分木をメモ化する。
+ * @param {Object.<string, string|null>} assigned
+ * @param {Candidate} candidate
+ */
+function assignCandidate(assigned, candidate) {
+  for (const [fieldId, value] of Object.entries(candidate.values)) {
+    assigned[fieldId] = value;
+  }
+}
+
+/**
+ * @param {Object.<string, string|null>} assigned
+ * @param {Candidate} candidate
+ */
+function clearCandidate(assigned, candidate) {
+  for (const fieldId of Object.keys(candidate.values)) {
+    delete assigned[fieldId];
+  }
+}
+
+/**
+ * 件数を返す。条件付きディメンションは親の割り当てごとに再帰集計し、部分木をメモ化する。
  * @param {Plan} plan
  * @param {Specs} specs
  * @param {EngineContext} ctx
@@ -102,8 +123,13 @@ export async function countRows(plan, specs, ctx) {
     const cached = memo.get(memoKey);
     if (cached !== undefined) return cached;
 
-    const field = plan.order[index];
-    const candidateCount = await resolveCandidateCount(field, assigned, specs[field.id], ctx);
+    const dimension = plan.order[index];
+    const candidateCount = await resolveCandidateCount(
+      dimension,
+      assigned,
+      specs[dimension.id],
+      ctx,
+    );
 
     /** @type {bigint} */
     let total;
@@ -111,22 +137,26 @@ export async function countRows(plan, specs, ctx) {
     if (candidateCount === 0n) {
       total = 0n;
     } else if (!affectsSuffix[index]) {
-      // この項目の値は後続の候補に影響しないため、部分木の件数を掛け算する
       const subCount = await rec(index + 1, assigned);
       total = candidateCount * subCount;
     } else {
       if (candidateCount > BigInt(maxCountIterate)) {
         throw new LimitError(
-          `項目「${field.label}」の候補が多すぎます（${candidateCount.toLocaleString()}通り）。条件を絞ってください`,
+          `条件「${dimension.label}」の候補が多すぎます（${candidateCount.toLocaleString()}通り）。条件を絞ってください`,
         );
       }
-      const candidates = await resolveCandidates(field, assigned, specs[field.id], ctx);
+      const candidates = await resolveCandidates(
+        dimension,
+        assigned,
+        specs[dimension.id],
+        ctx,
+      );
       total = 0n;
-      for (const value of candidates) {
-        assigned[field.id] = value;
+      for (const candidate of candidates) {
+        assignCandidate(assigned, candidate);
         total += await rec(index + 1, assigned);
+        clearCandidate(assigned, candidate);
       }
-      delete assigned[field.id];
     }
 
     memo.set(memoKey, total);
@@ -157,14 +187,19 @@ export async function* iterateRows(plan, specs, ctx) {
       return;
     }
 
-    const field = plan.order[index];
-    const candidates = await resolveCandidates(field, assigned, specs[field.id], ctx);
+    const dimension = plan.order[index];
+    const candidates = await resolveCandidates(
+      dimension,
+      assigned,
+      specs[dimension.id],
+      ctx,
+    );
 
-    for (const value of candidates) {
-      assigned[field.id] = value;
+    for (const candidate of candidates) {
+      assignCandidate(assigned, candidate);
       yield* rec(index + 1);
+      clearCandidate(assigned, candidate);
     }
-    delete assigned[field.id];
   }
 
   yield* rec(0);

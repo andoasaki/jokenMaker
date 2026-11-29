@@ -9,14 +9,14 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
- * @param {import('@/types.js').FieldConfig} field
+ * @param {import('../../../types.js').DimensionConfig} dimension
  * @param {Object.<string, string|null>} values
  * @returns {Object.<string, string|null>}
  */
-function toArgValues(field, values) {
+function toArgValues(dimension, values) {
   /** @type {Object.<string, string|null>} */
   const argValues = {};
-  for (const arg of field.args || []) {
+  for (const arg of dimension.args || []) {
     argValues[arg.name] = values[arg.from] ?? null;
   }
   return argValues;
@@ -29,13 +29,13 @@ export async function POST(request) {
       refresh: Boolean(body.refresh),
     });
 
-    const fieldId = String(body.fieldId || '');
-    const field = config.fields.find((item) => item.id === fieldId);
-    if (!field) {
-      throw new SpecError(`項目が見つかりません: ${fieldId}`);
+    const dimensionId = String(body.dimensionId || '');
+    const dimension = config.dimensions.find((item) => item.id === dimensionId);
+    if (!dimension) {
+      throw new SpecError(`条件が見つかりません: ${dimensionId}`);
     }
-    if (field.type !== 'dropdown' && field.type !== 'multiSelect') {
-      throw new SpecError(`項目「${field.label}」は選択肢取得の対象ではありません`);
+    if (dimension.kind !== 'dropdownGroup') {
+      throw new SpecError(`条件「${dimension.label}」は選択肢取得の対象ではありません`);
     }
 
     // 親値を明示指定された場合
@@ -43,11 +43,11 @@ export async function POST(request) {
       const parents = /** @type {Record<string, string|null>} */ (body.parents);
       /** @type {Object.<string, string|null>} */
       const values = {};
-      for (const arg of field.args || []) {
+      for (const arg of dimension.args || []) {
         values[arg.from] = parents[arg.from] ?? null;
       }
-      const argValues = toArgValues(field, values);
-      const result = await ctx.optionProvider(field, argValues);
+      const argValues = toArgValues(dimension, values);
+      const result = await ctx.optionProvider(dimension, argValues);
       return NextResponse.json(
         {
           options: result.options,
@@ -60,8 +60,8 @@ export async function POST(request) {
     }
 
     // 引数なし
-    if ((field.args || []).length === 0) {
-      const result = await ctx.optionProvider(field, {});
+    if ((dimension.args || []).length === 0) {
+      const result = await ctx.optionProvider(dimension, {});
       return NextResponse.json(
         {
           options: result.options,
@@ -73,10 +73,16 @@ export async function POST(request) {
       );
     }
 
-    // 引数あり: 現在のspecsから親の組み合わせを列挙し、選択肢をunionする
+    // 引数あり: 現在のspecsから親ディメンションの組み合わせを列挙し、選択肢をunionする
     const maxCombos = getMaxParentCombos();
-    const parentIds = [...new Set((field.args || []).map((arg) => arg.from))];
-    const subPlan = buildSubPlan(plan, parentIds);
+    const parentDimensionIds = [
+      ...new Set(
+        (dimension.args || [])
+          .map((arg) => plan.dimensionByFieldId.get(arg.from)?.id)
+          .filter((id) => id !== undefined),
+      ),
+    ];
+    const subPlan = buildSubPlan(plan, /** @type {string[]} */ (parentDimensionIds));
 
     /** @type {Object.<string, string|null>[]} */
     const combos = [];
@@ -85,8 +91,10 @@ export async function POST(request) {
     let comboTruncated = false;
 
     for await (const values of iterateRows(subPlan, specs, ctx)) {
-      const argValues = toArgValues(field, values);
-      const key = JSON.stringify((field.args || []).map((arg) => argValues[arg.name] ?? null));
+      const argValues = toArgValues(dimension, values);
+      const key = JSON.stringify(
+        (dimension.args || []).map((arg) => argValues[arg.name] ?? null),
+      );
       if (seenCombos.has(key)) continue;
       seenCombos.add(key);
       combos.push(argValues);
@@ -96,16 +104,27 @@ export async function POST(request) {
       }
     }
 
-    /** @type {Map<string, import('@/types.js').Option>} */
+    /** @type {Map<string, import('../../../types.js').Option>} */
     const merged = new Map();
     let optionsTruncated = false;
+    let mismatch = false;
     const maxUnionRows = Number(process.env.MAX_OPTION_UNION_ROWS || 20_000);
 
     for (const argValues of combos) {
-      const result = await ctx.optionProvider(field, argValues);
+      const result = await ctx.optionProvider(dimension, argValues);
       if (result.truncated) optionsTruncated = true;
       for (const option of result.options) {
-        if (!merged.has(option.value)) merged.set(option.value, option);
+        const existing = merged.get(option.value);
+        if (existing) {
+          if (
+            existing.label !== option.label ||
+            JSON.stringify(existing.values) !== JSON.stringify(option.values)
+          ) {
+            mismatch = true;
+          }
+          continue;
+        }
+        merged.set(option.value, option);
         if (merged.size >= maxUnionRows) {
           optionsTruncated = true;
           break;
@@ -122,6 +141,11 @@ export async function POST(request) {
     if (optionsTruncated) {
       ctx.warnings.add(
         `選択肢の統合結果が上限（${maxUnionRows.toLocaleString()}件）を超えたため、一部のみ表示しています`,
+      );
+    }
+    if (mismatch) {
+      ctx.warnings.add(
+        `同じ複合キーでラベル・値が異なる選択肢がありました。最初の選択肢を採用しています`,
       );
     }
 

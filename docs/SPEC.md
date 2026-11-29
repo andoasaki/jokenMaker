@@ -1,6 +1,6 @@
 # 検索条件テストケース生成ツール 仕様書
 
-最終更新: 2026-11-27
+最終更新: 2026-11-28
 
 ---
 
@@ -8,7 +8,7 @@
 
 自社システムの検索画面に対して、検索条件の組み合わせを網羅的にテストするための条件一覧を生成する。
 
-- 検索条件を項目ごとに「固定」「すべて」「範囲」「個別選択」「順列／組合せ」で指定する
+- 検索条件を「固定」「すべて」「範囲」「個別選択」「順列／組合せ」で指定する
 - 指定内容から、検索条件の全組み合わせ（直積）またはペアワイズのケース一覧を生成する
 - 生成結果を画面で確認し、CSVとして出力する
 - 検索そのものの実行は行わない（条件生成のみ）
@@ -28,14 +28,18 @@
 | フレームワーク | Next.js（App Router） |
 | 言語 | JavaScript + JSDoc（TypeScriptファイルは使用しない） |
 | 型定義 | `src/types.js` に `@typedef` を集約。`jsconfig.json` の `checkJs` でエディタ補助 |
-| UI | Bootstrap 5（Tailwindは使用しない） |
-| 設定ファイル | YAML |
+| UI | Bootstrap 5 |
+| 設定取得 | 同じSQL Serverの設定用テーブルから直接読み込む（YAMLは使用しない） |
 | DB接続 | `mssql`（SQL Server） |
-| 入力検証 | Zod |
 | テスト | Vitest |
 | 実行形態 | ローカル起動（`npm run dev` / `npm run build` + `npm start`） |
 
-DBへ接続するのは、ドロップダウン／複数選択の選択肢取得SQLの実行時のみ。検索対象のSQLは実行しない。
+DBへ接続するのは以下のみ。
+
+- 設定用テーブルからの設定読み込み
+- ドロップダウン／複数選択の選択肢取得SQLの実行
+
+検索対象のSQLは実行しない。
 
 ---
 
@@ -43,230 +47,204 @@ DBへ接続するのは、ドロップダウン／複数選択の選択肢取得
 
 | 用語 | 意味 |
 |---|---|
-| 項目（field） | 検索条件の入力欄1つ。日付、工場、品番など |
-| 候補値（candidate） | ある項目が取り得る値。NULLや空選択を含む |
-| 条件ケース（row / case） | 全項目に1つずつ値を割り当てた1行 |
-| 直積 | 各項目の候補値の全組み合わせ |
-| ペアワイズ | 任意の2項目間の値の組み合わせを網羅する最小限のケース集合 |
-| 親項目 | 条件付きドロップダウンの引数供給元の項目 |
-| 子項目 | 引数を持つ条件付きドロップダウン／複数選択 |
+| 項目（field） | 設定用テーブルの1行。条件項目またはラベル項目 |
+| パラメータ項目 | `is_parameter = true`。対象SQLへ渡す値。CSV出力対象 |
+| ラベル項目 | `is_parameter = false`。画面表示専用。CSV出力対象外 |
+| グループ（dimension） | テストの選択単位。共有ドロップダウンの項目群、または単一の非ドロップダウン項目 |
+| 複合キー | グループ内のパラメータ項目の値の組。選択肢の識別に使用 |
+| 条件ケース（row） | 全項目に1つずつ値を割り当てた1行 |
+| 直積 | 各ディメンションの候補値の全組み合わせ |
+| ペアワイズ | 任意の2ディメンション間の値の組み合わせを網羅するケース集合 |
 
 ---
 
-## 4. 設定ファイル仕様
+## 4. 設定の読み込み
 
-### 4.1 配置
+### 4.1 SQLファイル
 
-- 既定パス: `config/search-fields.yaml`
-- 環境変数 `CONFIG_PATH` で変更可能
-- サーバー起動中にファイルが更新された場合は、mtimeを検知して再読み込みする
+設定取得SQLは1ファイルにまとめ、**2つの結果セット（recordset）**で受け取る。
 
-### 4.2 全体構造
-
-```yaml
-version: 1
-
-defaults:
-  dateFormat: "yyyy/MM/dd"
-  minDate: "2000/01/01"
-  maxDate: "3000/01/01"
-  emptyLabel: "(未選択)"
-  maxCases: 100000
-  multiSelectEmpty: "empty"   # "empty" | "null"
-
-fields:
-  - id: ...
-    label: ...
-    param: ...
-    type: ...
+```text
+config/sql/load-config.sql
 ```
 
-| キー | 必須 | 説明 |
-|---|---|---|
-| `version` | ○ | 設定フォーマットのバージョン。現在は `1` |
-| `defaults.dateFormat` | ○ | 日付表示形式。`yyyy/MM/dd` 固定 |
-| `defaults.minDate` | ○ | カレンダーの最小日 |
-| `defaults.maxDate` | ○ | カレンダーの最大日 |
-| `defaults.emptyLabel` | ○ | 画面・CSVで未選択を表す表示名 |
-| `defaults.maxCases` | ○ | 生成ケース数の上限（既定10万件） |
-| `defaults.multiSelectEmpty` | - | 複数選択の空選択の扱い。`empty`（空文字列）または `null`。既定 `empty` |
+- 環境変数 `CONFIG_SQL_PATH` で変更可能
+- 1つ目の結果セット: 検索条件項目
+- 2つ目の結果セット: ドロップダウン設定
+- 設定は初回アクセス時に読み込み、メモリにキャッシュする
+- 設定SQLファイルのmtimeが変わった場合は、次回読み込み時に再実行する
+- 更新検知（TTL・バージョン監視）は行わない
+- 画面の「設定を再読込」ボタン、または `POST /api/config/reload` で即時再読み込みする
+- 設定SQLは読み取り専用SELECTのみ許可する（設定SQL専用の検証で複数ステートメントを許可）
 
-### 4.3 項目共通プロパティ
+### 4.2 既定値
 
-| キー | 必須 | 説明 |
+設定DBからは取得せず、アプリ側の既定値・環境変数を使用する。
+
+| キー | 既定値 | 環境変数 |
 |---|---|---|
-| `id` | ○ | 内部ID。英数字・アンダースコア。設定内で一意 |
+| `dateFormat` | `yyyy/MM/dd` | - |
+| `minDate` | `2000/01/01` | - |
+| `maxDate` | `3000/01/01` | - |
+| `emptyLabel` | `(未選択)` | - |
+| `maxCases` | `100000` | `MAX_CASES` |
+| `multiSelectEmpty` | `empty` | `MULTI_SELECT_EMPTY` |
+
+---
+
+## 5. 設定取得SQLの結果セット
+
+### 5.1 1つ目の結果セット: 検索条件項目
+
+1行 = 1項目。パラメータ項目とラベル項目の両方を含める。
+
+| 列名 | 必須 | 内容 |
+|---|---|---|
+| `field_id` | ○ | 項目ID。パラメータ項目の場合は対象SQLのパラメータ名（`@HINBAN` の `HINBAN`）を兼ねる |
 | `label` | ○ | 画面表示名 |
-| `param` | ○ | テスト対象システムへ渡すパラメータ名。CSVヘッダーに使用。一意 |
-| `type` | ○ | `checkbox` / `calendar` / `radio` / `dropdown` / `multiSelect` |
-| `nullable` | - | NULL（未選択）を候補に含められるか。既定 `false`。`checkbox` は常にNULLを含む |
-| `args` | - | 条件付きドロップダウンの引数定義。`dropdown` / `multiSelect` で使用可能 |
+| `is_parameter` | ○ | `Y` / `1` = パラメータ項目、`NULL` / `0` = ラベル項目 |
+| `display_order` | ○ | 表示順 |
+| `field_type` | ○ | `checkbox` / `calendar` / `radio` / `dropdown` / `multiSelect` |
+| `data_type` | ○ | `varchar` / `date` / `decimal` |
+| `dropdown_id` | - | `dropdown` / `multiSelect` のとき必須 |
+| `option_labels` | - | ラジオ／チェックボックスのラベル。カンマ区切り |
+| `nullable` | - | NULL許容。既定0 |
 
-### 4.4 項目タイプ別仕様
+#### 型の正規化
 
-#### checkbox
+- `field_type`
+  - `radio(3)` のような形式も受け付ける（`radio` として扱う）
+  - `multi` / `multiSelect` は `multiSelect`
+- `data_type`
+  - `string` / `varchar` → `varchar`
+  - `date` / `datetime` → `date`
+  - `int` / `decimal` / `numeric` → `decimal`
 
-```yaml
-- id: onlyActive
-  label: 有効のみ
-  param: onlyActive
-  type: checkbox
-```
+#### ラジオ・チェックボックス
 
-- 値は `'Y'` または `NULL` の2択
-- 実行時の指定で「すべて」または「個別（'Y' / NULL）」を選ぶ
-- 引数に使用する場合、型は `string` 固定
+- ラジオ
+  - `option_labels` を左から順に `'0'`, `'1'`, `'2'` … の表示名として使う
+  - テスト対象SQLへ渡る値は `'0'`, `'1'`, `'2'`
+  - 2〜4択を検証
+- チェックボックス
+  - テスト対象SQLへ渡る値は `'Y'` または `NULL`
+  - `option_labels` は画面表示専用
 
-#### calendar
+### 5.2 2つ目の結果セット: ドロップダウン設定
 
-```yaml
-- id: date
-  label: 日付
-  param: date
-  type: calendar
-  nullable: false
-```
+1行 = 1ドロップダウン。
 
-- 値は `yyyy/MM/dd` 形式
-- 最小 `2000/01/01`、最大 `3000/01/01`
-- 実行時の指定で「固定日」または「範囲＋繰り返し」を選ぶ
-- 引数に使用する場合、型は `date` 固定
-
-#### radio
-
-```yaml
-- id: kbn
-  label: 区分
-  param: kbn
-  type: radio
-  options:
-    - { value: "0", label: 通常 }
-    - { value: "1", label: 特別 }
-```
-
-- 2〜4択
-- `options[].value` は `'0'` から始まる連番（`'0'`, `'1'`, ...）であること
-- 値は文字列として扱う
-- 引数に使用する場合、型は `string` 固定
-
-#### dropdown
-
-```yaml
-- id: factory
-  label: 工場
-  param: factoryCd
-  type: dropdown
-  sql: |
-    SELECT FACTORY_CD AS value, FACTORY_NAME AS label
-    FROM M_FACTORY
-    WHERE DEL_FLG = '0'
-    ORDER BY FACTORY_CD
-```
-
-- `sql` は必須
-- SQLは `value` と `label` の2列を返すこと
-- 引数を持たない場合は全行が選択肢
-- 引数を持つ場合は条件付きドロップダウン
-- 引数に使用する場合、型は `string` または `decimal`
-- `nullable: true` の場合、NULLを候補に追加できる
-
-#### multiSelect
-
-```yaml
-- id: part
-  label: 品番
-  param: HINBAN
-  type: multiSelect
-  args:
-    - name: factoryCd
-      from: factory
-      type: string
-  sql: |
-    SELECT PART_NO AS value, PART_NAME AS label
-    FROM M_PART
-    WHERE FACTORY_CD = @factoryCd
-      AND DEL_FLG = '0'
-    ORDER BY PART_NO
-```
-
-- `sql` は必須。`value` と `label` の2列を返す
-- 選択された値は**カンマ区切りの1文字列**として扱う（例: `HIN001,HIN002`）
-- 選択順を保持する
-- 引数を持つ場合、親の値をそのまま1つの `string` パラメータとして渡す
-- 引数に使用する場合、型は `string` 固定
-- 選択肢の `value` にカンマが含まれる場合は設定エラー（カンマ区切り形式で表現できないため）
-
-### 4.5 引数定義（args）
-
-```yaml
-args:
-  - name: factoryCd
-    from: factory
-    type: string
-```
-
-| キー | 必須 | 説明 |
+| 列名 | 必須 | 内容 |
 |---|---|---|
-| `name` | ○ | SQL内のパラメータ名（`@factoryCd` の `factoryCd`）。英数字・アンダースコア。項目内で一意 |
-| `from` | ○ | 値を供給する項目の `id` |
-| `type` | - | `string` / `decimal` / `date`。既定は親項目の種類に応じた値 |
+| `dropdown_id` | ○ | ドロップダウンID。一意 |
+| `dropdown_name` | - | 表示用の名前 |
+| `option_sql` | ○ | 選択肢取得SQL |
+| `arg_field_ids` | - | 引数になる条件項目ID。カンマ区切り |
 
-#### 引数型の制約
+#### `option_sql` の要件
 
-| 親項目の種類 | 指定可能な型 | 既定 |
-|---|---|---|
-| checkbox | `string` のみ | `string` |
-| radio | `string` のみ | `string` |
-| multiSelect | `string` のみ | `string` |
-| calendar | `date` のみ | `date` |
-| dropdown | `string` / `decimal` | `string` |
+- グループ内の**全項目（パラメータ＋ラベル）**と同名の列を返す
+- 列順は自由。列名で値を取得する
+- 値列 = パラメータ項目の列
+- ラベル列 = ラベル項目の列
+- 余分な列は無視する
+- `label` という特別な列名は存在しない
 
-- 上記以外の組み合わせは設定エラー
-- `decimal` は `decimal(25,10)` 固定
-- `date` は `yyyy/MM/dd` を検証し、`yyyy-MM-dd` に正規化して `sql.Date` でバインド
-- NULLは全型でSQL NULLとしてバインド
-- 複数選択の親は、カンマ区切り文字列をそのまま `string` でバインドする
+```sql
+-- D_KOUJYO: パラメータ KOUJYO_CD / ラベル KOUJYO
+SELECT KOUJYO_CD, KOUJYO FROM M_KOUJYO
 
-### 4.6 設定検証
+-- D_HKN_ALL: パラメータ KOUJYO_CD, HKN_CD / ラベル KOUJYO, HKN
+SELECT H.KOUJYO_CD, KOUJYO, HKN_CD, HKN
+FROM M_HKN H
+JOIN M_KOUJYO K ON K.KOUJYO_CD = H.KOUJYO_CD
+```
 
-読み込み時に以下を検証し、違反があれば項目名・該当箇所付きでエラーを返す。
+#### `arg_field_ids`
 
-- `id` / `param` の一意性
-- ラジオの選択肢数（2〜4）と値の連番
-- `args[].name` の一意性
-- `args[].from` の参照先存在
-- 引数型の組み合わせ
-- 依存関係の循環参照
-- SQLが `SELECT` または `WITH` で始まること
-- SQLに更新系キーワード（`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `DROP`, `ALTER`, `CREATE`, `TRUNCATE`, `EXEC`, `EXECUTE`, `GRANT`, `REVOKE`, `DENY`, `BACKUP`, `RESTORE`）が含まれないこと（簡易チェック）
-- 複数選択の選択肢値にカンマが含まれないこと（実行時の選択肢取得後に検証）
+- カンマ区切りで複数指定可能（例: `KOUJYO_CD,HINBAN`）
+- 各IDは**そのままSQLの `@パラメータ名`**になる
+- 参照先はパラメータ項目であること
+- グループ自身の項目を引数にすることはできない（自己依存エラー）
+- 引数型は親項目の種類・`data_type` から決定
+  - `calendar` → `date`
+  - `multiSelect` → `varchar`
+  - `checkbox` / `radio` → `varchar`
+  - `dropdown` → 親の `data_type`（`varchar` / `decimal` / `date`）
 
 ---
 
-## 5. 実行時の条件指定
+## 6. グループ化と複合キー
 
-### 5.1 リクエスト形式
+### 6.1 グループ化
 
-`specs` は項目IDをキーにしたオブジェクト。
+- `field_type` が `dropdown` / `multiSelect` の項目は、`dropdown_id` でグループ化する
+- 同じ `dropdown_id` の項目は、すべて同じ `field_type` であること
+- グループには少なくとも1つのパラメータ項目が必要
+- グループ内の項目は `is_parameter` でパラメータ項目とラベル項目に分ける
+- `calendar` / `checkbox` / `radio` は単一項目のディメンション
+- `calendar` / `checkbox` / `radio` に `dropdown_id` が付いていたら設定エラー
+- ラベル項目は `dropdown` / `multiSelect` のグループにのみ存在できる
+
+### 6.2 複合キー
+
+- グループ内の**パラメータ項目だけ**で複合キーを作る
+- ラベル項目はキーに含めない
+- キーの正規化順序は `field_id` の昇順（大文字小文字を無視）
+- SQLの列順・表示順には依存しない
+- キーはJSON文字列として保持する
+
+```text
+パラメータ: KOUJYO_CD, HKN_CD
+キー: [["HKN_CD","01"],["KOUJYO_CD","A"]]
+```
+
+### 6.3 ラベル
+
+- グループ内のラベル項目の `field_id` と `option_sql` の列名が一致する列をラベル値として使う
+- ラベル項目が複数ある場合は、表示順に ` / ` で連結
+- ラベル項目がない場合は、パラメータ項目の値を表示用に使う
+- ラベルは画面表示専用。CSVには含めない
+
+### 6.4 nullable
+
+- グループ内の**パラメータ項目同士**の `nullable` が一致すること
+- 一致しない場合は設定エラー
+- ラベル項目の `nullable` は無視
+- グループの `nullable` はパラメータ項目の共通値
+- `dropdown` グループで `nullable = true` の場合、全項目をNULLにする候補を追加
+- `multiSelect` グループは `includeEmpty` で空選択を制御
+
+---
+
+## 7. 実行時の条件指定
+
+### 7.1 リクエスト形式
+
+`specs` は**ディメンションID**をキーにしたオブジェクト。
+
+| ディメンション | ID |
+|---|---|
+| 非ドロップダウン項目 | `field_id` |
+| 共有ドロップダウン | `dd:<dropdown_id>` |
 
 ```json
 {
-  "date":    { "mode": "range", "range": { "from": "2026/11/01", "to": "2026/11/30", "repeat": { "unit": "day", "interval": 1 } } },
-  "factory": { "mode": "all" },
-  "part":    { "mode": "multi", "multi": { "items": "all", "sizeMode": "all", "order": "permutation", "includeEmpty": false } },
-  "kbn":     { "mode": "selected", "values": ["0", "1"], "includeNull": false },
-  "onlyActive": { "mode": "all" }
+  "ST_BI": { "mode": "range", "range": { "from": "2026/11/01", "to": "2026/11/30", "repeat": { "unit": "day", "interval": 1 } } },
+  "dd:D_KOUJYO": { "mode": "all" },
+  "dd:D_HKN": { "mode": "all", "includeNull": true },
+  "CHK": { "mode": "all" }
 }
 ```
 
-### 5.2 項目タイプ別の指定
+### 7.2 単一項目（checkbox / calendar / radio）
 
 #### checkbox
 
 | mode | 内容 |
 |---|---|
 | `all` | `'Y'` と `NULL` の両方 |
-| `selected` | `values` に `'Y'` を含めるか、`includeNull: true` でNULLを含める |
+| `selected` | `values` に `'Y'` を含めるか、`includeNull: true` |
 
 #### calendar
 
@@ -283,29 +261,40 @@ args:
 { "unit": "month", "interval": 1, "day": 1, "invalidDay": "skip" }
 ```
 
-| キー | 説明 |
-|---|---|
-| `unit` | `day` / `week` / `month` |
-| `interval` | 1以上の整数 |
-| `weekday` | 0=日曜, 1=月曜, ..., 6=土曜（`week` のみ） |
-| `day` | 1〜31 または `"end"`（月末）（`month` のみ） |
-| `invalidDay` | `skip`（既定）または `endOfMonth`（29〜31日が存在しない月を月末に丸める） |
-
 - 範囲は開始・終了を含む
-- `from <= to` であること
-- 日付は `minDate`〜`maxDate` の範囲内であること
 - 週の起点は日曜
 - 月の起点は `from` の月
-- 生成結果が0件の場合は警告
+- 存在しない日（29〜31日）は既定でスキップ。`endOfMonth` で月末に丸め
+- 日付は `2000/01/01`〜`3000/01/01`
 
-#### radio / dropdown
+#### radio
 
 | mode | 内容 |
 |---|---|
-| `all` | 選択肢の全値（`nullable` なら `includeNull` でNULLも追加） |
-| `selected` | `values` の値（存在するもののみ）＋ `includeNull` のNULL |
+| `all` | 全選択肢 |
+| `selected` | `values` の値＋ `includeNull` |
 
-#### multiSelect
+### 7.3 ドロップダウングループ
+
+```json
+{
+  "mode": "all",
+  "includeNull": false
+}
+```
+
+```json
+{
+  "mode": "selected",
+  "values": ["[[\"HKN_CD\",\"01\"],[\"KOUJYO_CD\",\"A\"]]"],
+  "includeNull": false
+}
+```
+
+- `values` は複合キー文字列
+- `includeNull` はグループの `nullable` が true のときのみ有効
+
+### 7.4 複数選択グループ
 
 ```json
 {
@@ -321,103 +310,131 @@ args:
 
 | キー | 説明 |
 |---|---|
-| `items` | `"all"` または選択した値の配列。配列の場合は選択肢に存在する値のみ使用 |
+| `items` | `"all"` または複合キーの配列 |
 | `sizeMode` | `"all"`（1〜n個）または `"fixed"`（`size` 個） |
-| `size` | `sizeMode: "fixed"` のときの選択数。1以上 |
+| `size` | `sizeMode: "fixed"` のときの選択数 |
 | `order` | `"permutation"`（順序を区別）または `"combination"`（順序を無視） |
-| `includeEmpty` | 空選択（空文字列）を含めるか |
+| `includeEmpty` | 空選択を含めるか |
 
-- 既定は `items: "all"`, `sizeMode: "all"`, `order: "permutation"`, `includeEmpty: false`
-- 「全件のみ」は `sizeMode: "fixed"`, `size: n` で表現する
-- 順列モードでは `HIN001,HIN002` と `HIN002,HIN001` は別ケース
-- 組合せモードでは同一ケースとして1件にまとめる
-
----
-
-## 6. 依存関係と条件付きドロップダウン
-
-### 6.1 展開順序
-
-- `args[].from` を辺とする依存グラフを構築する
-- トポロジカルソートした順に項目を展開する
-- 循環参照は設定エラー
-
-### 6.2 親がNULLの場合
-
-- 特別扱いせず、**NULLをパラメータとして子SQLを常に実行する**
-- 子SQLが0行を返すことは想定内
-- 子が0行の場合:
-  - 子が `nullable` でNULLを含める指定、または複数選択で `includeEmpty: true` の場合、空の候補を1件として条件を生成する
-  - それ以外の場合、その親値では条件を生成せず、警告に表示する
-
-### 6.3 複数選択を親にした場合
-
-例: `part` が `factory` に依存し、`category` が `part` に依存する場合
+- 選択対象は「行」の集合。項目数は件数に掛けない
+- 各パラメータ項目の値は、選択行の同じ列を選択順にカンマ結合
+- ラベル項目も同じ行から取得し、画面表示用にカンマ結合
+- パラメータ項目の値にカンマが含まれる場合はエラー（複数選択グループのみ）
 
 ```text
-part = 'HIN001,HIN002'
-  → category の SQL に @hinbanList = 'HIN001,HIN002' を渡す
-  → SQL側は STRING_SPLIT(@hinbanList, ',') で分解する
+グループ項目: HINBAN（パラメータ）, HINMEI（ラベル）
+選択行: (H001, 部品1), (H002, 部品2)
+→ HINBAN = 'H001,H002'
+   HINMEI = '部品1,部品2'
 ```
 
-- 順序を含めた文字列をそのまま渡す
-- 選択順が異なる場合は別のクエリとして扱う（キャッシュキーも文字列そのもの）
+---
 
-### 6.4 子SQLの引数バインド
+## 8. 依存関係と条件付きドロップダウン
 
-| 型 | 検証 | バインド |
-|---|---|---|
-| `string` | 文字列 | `sql.NVarChar(sql.MAX)` |
-| `decimal` | 数値形式（整数・小数） | `sql.Decimal(25, 10)`。文字列で受け渡し |
-| `date` | `yyyy/MM/dd` | `yyyy-MM-dd` に正規化し `sql.Date` |
+### 8.1 展開順序
 
-- NULLはSQL NULL
-- 変換不可の値は項目名・値付きでエラー
+- `arg_field_ids` を辺とする依存グラフを構築する
+- 依存は**ディメンション単位**で解決する
+- トポロジカルソートした順にディメンションを展開する
+- 循環参照は設定エラー
+- グループ自身の項目を引数にすることはできない
+
+### 8.2 親がNULLの場合
+
+- 特別扱いせず、NULLをパラメータとして子SQLを常に実行する
+- 子SQLが0行を返すことは想定内
+- 子が0行の場合:
+  - 子グループが `nullable` でNULLを含める指定、または複数選択で `includeEmpty: true` の場合、空の候補を1件として条件を生成する
+  - それ以外の場合、その親値では条件を生成せず、警告に表示する
+
+### 8.3 複数選択を親にした場合
+
+例: `HINBAN` が `KOUJYO_CD` に依存する場合
+
+```text
+HINBAN = 'HIN001,HIN002'
+  → 子SQLに @HINBAN = 'HIN001,HIN002' を渡す
+  → SQL側は STRING_SPLIT(@HINBAN, ',') で分解する
+```
+
+- 選択順を含めた文字列をそのまま渡す
+- 引数型は `varchar`
+
+### 8.4 条件付き版と一発版
+
+同じ条件項目でも、設定DBの `dropdown_id` によって挙動が変わる。
+
+#### 条件付き版
+
+```text
+工場:     D_KOUJYO  （パラメータ: KOUJYO_CD、ラベル: KOUJYO）
+保管場所: D_HKN     （パラメータ: HKN_CD、ラベル: HKN、引数: KOUJYO_CD）
+```
+
+- 別ディメンション
+- 件数 = 工場の選択肢数 × 工場ごとの保管場所数
+
+#### 一発版
+
+```text
+工場＋保管場所: D_HKN_ALL
+  パラメータ: KOUJYO_CD, HKN_CD
+  ラベル    : KOUJYO, HKN
+  引数      : なし
+```
+
+- 1ディメンション
+- 件数 = 選択肢行数
+- 1操作で両方の値が同じ行から設定される
+
+### 8.5 初期値セット
+
+- 工場選択時に保管場所の初期値がセットされるようなUI挙動は、テストケース列挙では考慮しない
+- 初期値は、保管場所ドロップダウンの選択肢の1つとして自然にカバーされる
+- 「初期値のまま」と「同じ値を明示的に選び直した」は同一テストケースとみなす
 
 ---
 
-## 7. 組み合わせ生成
+## 9. 組み合わせ生成
 
-### 7.1 直積（full）
+### 9.1 直積（full）
 
-- トポロジカル順に各項目の候補値を再帰的に展開する
-- 条件付き項目は、親の割り当て値に応じて候補値を取得する
-- 生成順は決定的（設定ファイルの項目順、選択肢のSQL順、値の昇順、順列は辞書順）
+- トポロジカル順に各ディメンションの候補値を再帰的に展開する
+- グループは1ディメンションとして扱い、グループ内の全項目を同時に設定する
+- 生成順は決定的（表示順、選択肢のSQL順、値の昇順、順列は辞書順）
 
-### 7.2 ペアワイズ（pairwise）
+### 9.2 ペアワイズ（pairwise）
 
-- 任意の2項目間の値の組み合わせを網羅するケース集合を生成する
+- 任意の2ディメンション間の値の組み合わせを網羅する
+- グループ内の項目同士は独立に変化しないため、ペアワイズの対象にしない
 - 実装:
   1. 直積の全ケースを列挙する（スキャン上限まで）
-  2. 各ケースが持つ2項目間の値ペアを計算する
+  2. 各ケースが持つ2ディメンション間の値ペアを計算する
   3. 未カバーのペアを1つ以上含むケースを採用する
   4. 逆順に冗長ケースを削除する
-- スキャン上限（既定300,000件）を超える場合はエラーとし、条件の絞り込みを促す
-- 複数選択内の順列は削減対象外。候補数が多すぎる場合は、対象品番・選択個数・組合せモードで削減する
-- ペアワイズ結果が `maxCases` を超える場合はエラー
+- スキャン上限（既定300,000件）を超える場合はエラー
+- 複数選択内の順列は削減対象外
 
-### 7.3 件数上限
+### 9.3 件数上限
 
-- 直積・CSV出力: `maxCases`（既定100,000件）を超える場合は生成しない
-- ペアワイズ: スキャン上限（既定300,000件）と `maxCases` の両方をチェック
-- 上限は `config.defaults.maxCases`、環境変数 `MAX_CASES`、`PAIRWISE_SCAN_LIMIT` で変更可能
+- 直積・CSV出力: `maxCases`（既定100,000件）
+- ペアワイズ: スキャン上限（既定300,000件）と `maxCases`
 
 ---
 
-## 8. 件数計算
+## 10. 件数計算
 
-### 8.1 基本
+- ディメンション単位で候補数を掛け合わせる
+- 条件付きディメンションは、親の割り当てごとに再帰集計する
+- 件数は `BigInt`
+- 同じ親条件に対する部分木はメモ化する
 
-- 各項目の候補数を掛け合わせる
-- 条件付き項目がある場合は、親の割り当てごとに候補数が変わるため、再帰的に合計する
-- 件数は `BigInt` で計算する
-- 同じ親条件に対する部分木の件数はメモ化する
+### 複数選択グループ
 
-### 8.2 複数選択
+対象行数を `n`、選択数を `k`、範囲を `kmin..kmax` とする。
 
-対象行数を `n`、選択数を `k`、選択数の範囲を `kmin..kmax` とする。
-
-- 順列: `Σ P(n,k) = Σ n! / (n-k)!`
+- 順列: `Σ P(n,k)`
 - 組合せ: `Σ C(n,k)`
 - 空選択を含める場合は `+1`
 
@@ -425,18 +442,19 @@ part = 'HIN001,HIN002'
 
 | 条件 | 件数 |
 |---|---|
-| n=3, k=1..3, 順列 | 3 + 6 + 6 = 15 |
-| n=3, k=1..3, 組合せ | 3 + 3 + 1 = 7 |
+| n=3, k=1..3, 順列 | 15 |
+| n=3, k=1..3, 組合せ | 7 |
 | n=10, k=1..10, 順列 | 9,864,100 |
-| n=10, k=10, 順列 | 3,628,800 |
+
+- グループ内の項目数は件数に掛けない
 
 ---
 
-## 9. API仕様
+## 11. API仕様
 
 すべてNode.jsランタイム。`Content-Type: application/json`。
 
-### 9.1 GET /api/fields
+### 11.1 GET /api/fields
 
 設定のメタ情報を返す。SQLと接続情報は返さない。
 
@@ -446,10 +464,26 @@ part = 'HIN001,HIN002'
   "defaults": { ... },
   "fields": [
     {
-      "id": "factory",
-      "label": "工場",
-      "param": "factoryCd",
+      "id": "KOUJYO_CD",
+      "label": "工場CD",
+      "isParameter": true,
+      "displayOrder": 3,
+      "dataType": "varchar",
       "type": "dropdown",
+      "dropdownId": "D_KOUJYO",
+      "nullable": false
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "dd:D_KOUJYO",
+      "kind": "dropdownGroup",
+      "type": "dropdown",
+      "label": "工場",
+      "dropdownId": "D_KOUJYO",
+      "fieldIds": ["KOUJYO_CD", "KOUJYO"],
+      "parameterFieldIds": ["KOUJYO_CD"],
+      "labelFieldIds": ["KOUJYO"],
       "nullable": false,
       "hasArgs": false,
       "args": []
@@ -458,180 +492,178 @@ part = 'HIN001,HIN002'
 }
 ```
 
-### 9.2 POST /api/options
+### 11.2 POST /api/options
 
 選択肢を取得する。
 
-リクエスト:
-
 ```json
 {
-  "fieldId": "part",
+  "dimensionId": "dd:D_HKN_ALL",
   "specs": { ... },
-  "parents": { "factory": "A" },
+  "parents": { "KOUJYO_CD": "A" },
   "refresh": false
 }
 ```
 
 - `parents` を指定した場合、その親値でSQLを実行
-- `parents` を省略した場合、現在の `specs` から親項目の候補値の組み合わせを列挙し、全組み合わせの選択肢を union して返す
-- 親の組み合わせ数が上限（既定1,000）を超える場合は `truncated: true` と警告を返す
-- `refresh: true` でキャッシュを無視
+- 省略した場合、現在の `specs` から親ディメンションの候補を列挙し、全組み合わせの選択肢をunion
+- 親の組み合わせ数が上限（既定1,000）を超える場合は `truncated: true`
 
 レスポンス:
 
 ```json
 {
-  "options": [ { "value": "HIN001", "label": "品番1" } ],
+  "options": [
+    {
+      "value": "[[\"HKN_CD\",\"01\"],[\"KOUJYO_CD\",\"A\"]]",
+      "label": "A工場 / 棚1",
+      "values": { "KOUJYO_CD": "A", "HKN_CD": "01", "KOUJYO": "A工場", "HKN": "棚1" }
+    }
+  ],
   "comboCount": 1,
   "truncated": false,
   "warnings": []
 }
 ```
 
-### 9.3 POST /api/estimate
-
-見積もり。
-
-リクエスト:
+### 11.3 POST /api/estimate
 
 ```json
 { "specs": { ... }, "mode": "full" }
 ```
-
-レスポンス:
 
 ```json
 {
   "mode": "full",
   "total": 19500,
   "fullTotal": 19500,
+  "pairwiseComputed": false,
+  "maxCases": 100000,
   "sampleRows": [ ... ],
-  "fieldSummaries": [
-    { "id": "date", "label": "日付", "dependent": false, "count": 30 }
+  "dimensionSummaries": [
+    {
+      "id": "dd:D_KOUJYO",
+      "label": "工場",
+      "dependent": false,
+      "count": 10,
+      "fieldIds": ["KOUJYO_CD", "KOUJYO"],
+      "parameterFieldIds": ["KOUJYO_CD"],
+      "labelFieldIds": ["KOUJYO"]
+    }
   ],
   "warnings": []
 }
 ```
 
-- ペアワイズの場合、スキャン上限内なら実際のペアワイズ件数を返す
-- `sampleRows` は先頭5件
-
-### 9.4 POST /api/generate
-
-条件ケースをページング取得する。
-
-リクエスト:
+### 11.4 POST /api/generate
 
 ```json
-{
-  "specs": { ... },
-  "mode": "full",
-  "offset": 0,
-  "limit": 200
-}
+{ "specs": { ... }, "mode": "full", "offset": 0, "limit": 200 }
 ```
 
-レスポンス:
-
-```json
-{
-  "mode": "full",
-  "total": 19500,
-  "offset": 0,
-  "limit": 200,
-  "rows": [
-    { "caseId": "TC000001", "values": { "date": "2026/11/01", "factory": "A", "part": "HIN001,HIN002" } }
-  ],
-  "warnings": []
-}
-```
-
+- 結果行の `values` は全項目（パラメータ＋ラベル）
 - `limit` は1〜500
-- ペアワイズ結果はサーバー側で短時間キャッシュする
 
-### 9.5 POST /api/export
+### 11.5 POST /api/export
 
 CSVをストリーミング出力する。
 
-リクエスト:
-
 ```json
-{
-  "specs": { ... },
-  "mode": "full",
-  "header": "param"
-}
+{ "specs": { ... }, "mode": "full", "header": "param" }
 ```
 
+- CSVは**パラメータ項目のみ**
 - `header` は `param`（既定）または `label`
-- レスポンスは `text/csv; charset=utf-8`
-- ファイル名は `joken_YYYYMMDD_HHmmss.csv`
+
+### 11.6 POST /api/config/reload
+
+設定キャッシュを破棄し、設定SQLを再実行する。
 
 ---
 
-## 10. CSV仕様
+## 12. CSV仕様
 
-- 文字コード: UTF-8（BOM付き）
+- UTF-8（BOM付き）
 - 改行: CRLF
-- 1行目: ヘッダー
-  - `caseId` + 各項目の `param`（または `label`）
-- `caseId`: `TC` + 6桁ゼロ埋めの連番（例: `TC000001`）
+- 1行目: `caseId` + パラメータ項目の `field_id`（または表示名）
+- `caseId`: `TC000001` 形式
 - NULL・空選択: 空セル
-- 複数選択: 選択順を保持したカンマ区切り文字列
+- 複数選択のパラメータ項目: 選択順を保持したカンマ区切り文字列
+- ラベル項目はCSVに含めない
 - カンマ・ダブルクォート・改行を含む値は RFC 4180 に従ってクォートする
 
-例:
-
 ```csv
-caseId,date,factoryCd,HINBAN,kbn,onlyActive
-TC000001,2026/11/01,A,"HIN001,HIN002",0,Y
-TC000002,2026/11/01,A,"HIN002,HIN001",1,
+caseId,KOUJYO_CD,HKN_CD
+TC000001,A,01
+TC000002,A,02
+TC000003,A,
 ```
 
 ---
 
-## 11. 画面仕様
+## 13. 画面仕様
 
-### 11.1 構成
+### 13.1 構成
 
-1. ヘッダー
-2. 項目設定カード（設定ファイルの項目ごと）
+1. ヘッダー（設定再読込ボタン）
+2. ディメンション設定カード
 3. 組み合わせ方式（直積 / ペアワイズ）
-4. 見積もり・生成ボタン
+4. 見積もり・生成・CSVダウンロード
 5. 見積もり結果（件数、内訳、警告、サンプル）
-6. 結果テーブル（ページング、CSVダウンロード）
+6. 結果テーブル（全項目、ページング）
 
-### 11.2 項目設定
+### 13.2 ディメンションカード
 
-| 項目タイプ | 操作 |
+| 種類 | 表示 |
 |---|---|
 | checkbox | 「すべて」または「個別（'Y' / NULL）」 |
-| calendar | 「固定日」または「範囲」＋繰り返し（日／週／月） |
+| calendar | 「固定日」または「範囲」＋繰り返し |
 | radio | 「すべて」または「個別」＋NULLを含める |
-| dropdown | 「すべて」または「個別」＋NULLを含める。個別時は選択肢を取得 |
-| multiSelect | 「すべて」または「個別」で対象行を選択。選択数（1〜n / 全件 / 指定）、順序（順列 / 組合せ）、空選択の有無 |
+| dropdown グループ | 1枚のカードにまとめる。パラメータ項目・ラベル項目を表示 |
+| multiSelect グループ | 1枚のカードにまとめる。対象行、選択数、順序、空選択 |
 
-- 条件付き項目は「親の値ごとに選択肢が変わる」旨を表示
-- 個別選択時は「選択肢を取得」ボタンで `/api/options` を呼ぶ
-- カレンダーは生成される日付の先頭5件と件数をプレビュー表示
-- 複数選択は「この項目だけで X 通り」を表示
+共有ドロップダウンのカード例:
 
-### 11.3 エラー表示
+```text
+工場＋保管場所（共有ドロップダウン / 2項目）
+  パラメータ: KOUJYO_CD, HKN_CD
+  表示用    : KOUJYO, HKN
 
-- 設定エラー: ページ上部に項目パス付きで表示
-- DBエラー: メッセージと再試行ボタン
+  ( ) すべて
+  ( ) 個別に指定
+      [ ] A工場 / 棚1
+      [ ] B工場 / 棚2
+```
+
+- 選択肢の表示はラベル項目の値
+- 複数ラベルは ` / ` で連結
+- ラベル項目がない場合はパラメータ項目の値を表示
+- 条件付き項目は「親条件ごとに選択肢が変わる」旨を表示
+
+### 13.3 結果テーブル
+
+- 全項目（パラメータ＋ラベル）を表示
+- ラベル項目のヘッダーに「表示用」バッジ
+- 複数選択のパラメータ項目はカンマ区切りの値を表示
+- ページング（先頭200件ずつ）
+
+### 13.4 エラー表示
+
+- 設定DB接続エラー: 再試行ボタン
+- 設定SQLの結果セット不足・必須列不足: 詳細表示
+- 設定検証エラー: 項目ID・理由付き
 - 件数超過: 上限値と絞り込みの案内
+- 選択肢SQLエラー: 項目・欠落列を表示
 
 ---
 
-## 12. セキュリティ・制約
+## 14. セキュリティ・制約
 
-- DBユーザーは**読み取り専用**を前提とする
-- SQLは設定ファイル由来のみ実行する
-- 実行時の値はすべて `req.input` でパラメータ化する。SQL文字列に連結しない
-- 設定ファイルのSQLは `SELECT` / `WITH` で始まることを検証する
-- 更新系キーワードの簡易チェックを行う（多層防御）
+- DBユーザーは**読み取り専用**
+- 設定SQL・選択肢SQLは信頼済みの設定DB由来のみ実行
+- 実行時の値はすべて `req.input` でパラメータ化
+- 設定SQLは `SELECT` / `WITH` のみ（複数ステートメントは設定SQL専用の検証）
+- 選択肢SQLは単一の `SELECT` / `WITH` のみ
 - 選択肢取得のタイムアウト（既定30秒）と最大行数（既定10,000行）
 - 1リクエストあたりの選択肢クエリ数の上限（既定5,000回）
 - 生成上限（既定100,000件）、ペアワイズスキャン上限（既定300,000件）
@@ -641,18 +673,20 @@ TC000002,2026/11/01,A,"HIN002,HIN001",1,
 
 - ペアワイズは直積をスキャンする方式のため、直積がスキャン上限を超える場合は利用できない
 - 複数選択内の順列はペアワイズでは削減されない
-- 複数選択の値にカンマを含めることはできない
-- カレンダーの引数型は `date` 固定
-- 条件付き項目の選択肢union取得は、親の組み合わせ数上限の影響を受ける
+- 複数選択のパラメータ値にカンマを含めることはできない
+- カレンダーを子SQLの引数にする場合、型は `date` 固定
+- 1つの条件項目が複数のドロップダウンに同時に属することはできない（設定DBの `dropdown_id` で1つに決まる）
+- 初期値セットはテストケース列挙では考慮しない
 
 ---
 
-## 13. ディレクトリ構成
+## 15. ディレクトリ構成
 
 ```text
 jokenMaker/
 ├─ config/
-│  └─ search-fields.yaml
+│  └─ sql/
+│     └─ load-config.sql
 ├─ docs/
 │  └─ SPEC.md
 ├─ src/
@@ -666,18 +700,20 @@ jokenMaker/
 │  │     ├─ options/route.js
 │  │     ├─ estimate/route.js
 │  │     ├─ generate/route.js
-│  │     └─ export/route.js
+│  │     ├─ export/route.js
+│  │     └─ config/reload/route.js
 │  ├─ components/
 │  │  ├─ App.jsx
-│  │  ├─ FieldCard.jsx
+│  │  ├─ DimensionCard.jsx
 │  │  ├─ CalendarSpecEditor.jsx
 │  │  ├─ MultiSelectSpecEditor.jsx
 │  │  ├─ ResultTable.jsx
 │  │  └─ CountSummary.jsx
 │  ├─ lib/
 │  │  ├─ config/
-│  │  │  ├─ schema.js
+│  │  │  ├─ build.js
 │  │  │  ├─ load.js
+│  │  │  ├─ sql.js
 │  │  │  └─ sanitize.js
 │  │  ├─ db/
 │  │  │  ├─ pool.js
@@ -694,15 +730,19 @@ jokenMaker/
 │  │  ├─ csv/
 │  │  │  └─ serialize.js
 │  │  └─ api/
+│  │     ├─ context.js
 │  │     ├─ errors.js
-│  │     └─ handler.js
+│  │     ├─ handler.js
+│  │     ├─ limits.js
+│  │     ├─ pairwiseCache.js
+│  │     └─ serialize.js
 │  └─ test/
+│     ├─ config.test.js
 │     ├─ date.test.js
 │     ├─ multi.test.js
 │     ├─ resolve.test.js
 │     ├─ pairwise.test.js
-│     ├─ csv.test.js
-│     └─ config.test.js
+│     └─ csv.test.js
 ├─ .env.example
 ├─ jsconfig.json
 ├─ next.config.mjs
@@ -713,21 +753,19 @@ jokenMaker/
 
 ---
 
-## 14. 起動・設定
+## 16. 起動・設定
 
-### 14.1 環境変数
-
-`.env.example`:
+### 16.1 環境変数
 
 ```env
-# 設定ファイル
-CONFIG_PATH=config/search-fields.yaml
+# 設定SQL
+CONFIG_SQL_PATH=config/sql/load-config.sql
 
 # 生成上限
 MAX_CASES=100000
 PAIRWISE_SCAN_LIMIT=300000
 
-# SQL Server
+# SQL Server（読み取り専用ユーザー）
 DB_SERVER=localhost
 DB_PORT=1433
 DB_DATABASE=TESTDB
@@ -736,6 +774,8 @@ DB_PASSWORD=change_me
 DB_ENCRYPT=true
 DB_TRUST_SERVER_CERTIFICATE=true
 DB_REQUEST_TIMEOUT=30000
+DB_CONNECT_TIMEOUT=15000
+DB_POOL_MAX=5
 
 # 選択肢取得
 MAX_OPTION_ROWS=10000
@@ -750,9 +790,12 @@ MAX_COUNT_ITERATE=1000000
 PAIRWISE_CACHE_TTL_MS=300000
 PAIRWISE_CACHE_MAX=20
 PAIRWISE_CACHE_MAX_ROWS=50000
+
+# 複数選択の空選択
+MULTI_SELECT_EMPTY=empty
 ```
 
-### 14.2 コマンド
+### 16.2 コマンド
 
 ```bash
 npm install
@@ -764,28 +807,40 @@ npm start
 
 ---
 
-## 15. テスト方針
+## 17. テスト方針
 
 ### 単体テスト
 
-- 日付: 固定、日次、週次（曜日指定）、月次（1日・月末・存在しない日のスキップ／月末丸め）、境界値、うるう年
-- 複数選択: 順列・組合せの件数と生成値、空選択、n! の上限
-- 依存解決: 親NULL、0行時、複数選択の親、引数型
-- 組み合わせ: 直積の件数、条件付き項目の再帰集計
-- ペアワイズ: 全ペアの網羅、冗長ケース削除
-- CSV: クォート、BOM、NULL、複数選択のカンマ
-- 設定: 不正なラジオ、引数型、循環参照、SQL検証
+- 設定DB行→内部設定のマッピング
+  - パラメータ／ラベル項目
+  - 共有ドロップダウンのグループ化
+  - 複合キー
+  - 型の正規化
+  - radio のラベル採番
+  - 自己依存・循環・型不一致・必須項目不足
+- 日付（日／週／月、月末、うるう年、存在しない日）
+- 複数選択（順列・組合せ・件数・カンマ）
+- 共有ドロップダウン
+  - 2項目でも件数が2乗にならない
+  - 複数選択で各項目がカンマ結合される
+  - 複合キーが列順に依存しない
+- 条件付き項目・親NULL
+- ペアワイズ（ディメンション単位の網羅）
+- CSV（パラメータのみ、クォート、BOM）
 
 ### 手動確認
 
-- サンプル設定で画面から見積もり→生成→CSVダウンロード
-- 条件付きドロップダウンの親NULL／複数選択親
-- 上限超過時のエラー表示
+- 設定DBから設定を読み込む
+- 「設定を再読込」で変更が反映される
+- 共有ドロップダウンの1カード表示
+- 結果テーブルにラベル項目が表示される
+- CSVにラベル項目が含まれない
 
 ---
 
-## 16. 変更履歴
+## 18. 変更履歴
 
 | 日付 | 内容 |
 |---|---|
 | 2026-11-27 | 初版作成 |
+| 2026-11-28 | 設定DB直読み、共有ドロップダウン、パラメータ／ラベル項目、複合キーに対応 |

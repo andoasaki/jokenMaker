@@ -1,14 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { countRows, collectRows } from '../lib/enumerate/count.js';
+import { buildConfigFromRows } from '../lib/config/build.js';
+import { collectRows, countRows } from '../lib/enumerate/count.js';
 import { buildPlan } from '../lib/enumerate/plan.js';
 import { normalizeSpecs } from '../lib/enumerate/specs.js';
-import { makeContext, makeTestConfig, testDefaults } from './fixtures.js';
+import {
+  dropdownRow,
+  fakeOptionProvider,
+  fieldRow,
+  makeContext,
+  makeOption,
+  makeOneShotConfig,
+  makeSharedMultiConfig,
+  makeTestConfig,
+  makeTestRows,
+  testDefaults,
+} from './fixtures.js';
 
 function baseSpecs(config) {
   return normalizeSpecs(config, {
-    date: { mode: 'fixed', date: '2026/11/01' },
-    factory: { mode: 'all', includeNull: false },
-    part: {
+    ST_BI: { mode: 'fixed', date: '2026/11/01' },
+    'dd:D_KOUJYO': { mode: 'all', includeNull: false },
+    'dd:D_HINBAN': {
       mode: 'multi',
       multi: {
         items: 'all',
@@ -17,115 +29,53 @@ function baseSpecs(config) {
         includeEmpty: false,
       },
     },
-    kbn: { mode: 'all', includeNull: false },
+    CHK: { mode: 'all' },
+    RAD: { mode: 'all' },
   });
 }
 
 describe('resolve/count', () => {
-  it('依存関係をトポロジカルソートする', () => {
+  it('依存関係をディメンション単位でトポロジカルソートする', () => {
     const config = makeTestConfig();
     const plan = buildPlan(config);
-    const ids = plan.order.map((field) => field.id);
-    expect(ids.indexOf('factory')).toBeLessThan(ids.indexOf('part'));
+    const ids = plan.order.map((dimension) => dimension.id);
+    expect(ids.indexOf('dd:D_KOUJYO')).toBeLessThan(ids.indexOf('dd:D_HINBAN'));
   });
 
-  it('条件付き項目を含む直積件数を計算する', async () => {
+  it('共有ドロップダウンと複数選択をディメンション単位で集計する', async () => {
     const config = makeTestConfig();
     const plan = buildPlan(config);
     const specs = baseSpecs(config);
     const ctx = makeContext(config);
 
-    // factory A: part 4通り, factory B: part 1通り, kbn 2通り
-    expect(await countRows(plan, specs, ctx)).toBe(10n);
+    // 工場A: 品番 2行の順列 4通り、工場B: 1行 1通り → 5
+    // 1 × 5 × CHK2 × RAD3 = 30
+    expect(await countRows(plan, specs, ctx)).toBe(30n);
   });
 
-  it('条件付き項目の値を親ごとに展開する', async () => {
+  it('共有ドロップダウンのラベル項目も同じ行から設定する', async () => {
     const config = makeTestConfig();
     const plan = buildPlan(config);
     const specs = baseSpecs(config);
     const ctx = makeContext(config);
 
-    const { rows } = await collectRows(plan, specs, ctx, { offset: 0, limit: 20 });
+    const { rows } = await collectRows(plan, specs, ctx, { offset: 0, limit: 10 });
     expect(rows).toHaveLength(10);
-    expect(rows[0].caseId).toBe('TC000001');
-    expect(rows[0].values.factory).toBe('A');
-    expect(rows[0].values.part).toBe('P1');
-    expect(rows[8].values.factory).toBe('B');
-    expect(rows[8].values.part).toBe('P3');
-
-    const partValues = new Set(rows.map((row) => row.values.part));
-    expect(partValues.has('P1,P2')).toBe(true);
-    expect(partValues.has('P2,P1')).toBe(true);
+    expect(rows[0].values.KOUJYO_CD).toBe('A');
+    expect(rows[0].values.KOUJYO).toBe('A工場');
+    expect(rows[0].values.HINBAN).toBe('H001');
+    expect(rows[0].values.HINMEI).toBe('部品1');
   });
 
   it('親がNULLで子が0行の場合、空選択がなければケースを作らない', async () => {
-    const config = makeTestConfig();
-    const plan = buildPlan(config);
-    const specs = baseSpecs(config);
-    specs.factory = { mode: 'all', includeNull: true };
-    const ctx = makeContext(config);
-
-    expect(await countRows(plan, specs, ctx)).toBe(10n);
-  });
-
-  it('親がNULLで子が0行でも、空選択を含める場合は1ケース作る', async () => {
-    const config = makeTestConfig();
-    const plan = buildPlan(config);
-    const specs = baseSpecs(config);
-    specs.factory = { mode: 'all', includeNull: true };
-    specs.part.multi.includeEmpty = true;
-    const ctx = makeContext(config);
-
-    // A: 非空4 + 空1 = 5, B: 1 + 空1 = 2, NULL: 空1 → 8 × kbn 2 = 16
-    expect(await countRows(plan, specs, ctx)).toBe(16n);
-  });
-
-  it('multiSelectEmpty: null の場合は空選択をNULLにする', async () => {
-    const config = makeTestConfig();
-    config.defaults.multiSelectEmpty = 'null';
-    const plan = buildPlan(config);
-    const specs = baseSpecs(config);
-    specs.factory = { mode: 'all', includeNull: true };
-    specs.part.multi.includeEmpty = true;
-    const ctx = makeContext(config);
-
-    const { rows } = await collectRows(plan, specs, ctx, { offset: 0, limit: 20 });
-    expect(rows).toHaveLength(16);
-    const nullParentRow = rows.find((row) => row.values.factory === null);
-    expect(nullParentRow).toBeTruthy();
-    expect(nullParentRow.values.part).toBeNull();
-  });
-
-  it('複数選択の対象を絞り込める', async () => {
-    const config = makeTestConfig();
-    const plan = buildPlan(config);
-    const specs = baseSpecs(config);
-    specs.part.multi.items = ['P1'];
-    const ctx = makeContext(config);
-
-    // A: P1 の1通り, B: 対象なし → 1 × kbn 2 = 2
-    expect(await countRows(plan, specs, ctx)).toBe(2n);
-  });
-
-  it('複数選択の候補が多い場合も、件数計算では値を実体化しない', async () => {
-    const config = {
-      version: 1,
-      defaults: { ...testDefaults },
-      fields: [
-        {
-          id: 'big',
-          label: '大きい複数選択',
-          param: 'big',
-          type: 'multiSelect',
-          nullable: false,
-          args: [],
-          sql: 'SELECT 1 AS value, 1 AS label',
-        },
-      ],
-    };
+    const rows = makeTestRows();
+    rows.fields[1].nullable = 1;
+    const config = buildConfigFromRows(rows.fields, rows.dropdowns, { ...testDefaults });
     const plan = buildPlan(config);
     const specs = normalizeSpecs(config, {
-      big: {
+      ST_BI: { mode: 'fixed', date: '2026/11/01' },
+      'dd:D_KOUJYO': { mode: 'all', includeNull: true },
+      'dd:D_HINBAN': {
         mode: 'multi',
         multi: {
           items: 'all',
@@ -134,13 +84,156 @@ describe('resolve/count', () => {
           includeEmpty: false,
         },
       },
+      CHK: { mode: 'all' },
+      RAD: { mode: 'all' },
     });
-    const ctx = makeContext(config, async () => ({
-      options: Array.from({ length: 10 }, (_, index) => ({
-        value: `V${index}`,
-        label: `V${index}`,
-      })),
+    const ctx = makeContext(config);
+
+    // A:4, B:1, NULL:0 → 5 × 2 × 3 = 30
+    expect(await countRows(plan, specs, ctx)).toBe(30n);
+  });
+
+  it('親がNULLで子が0行でも、空選択を含める場合は1ケース作る', async () => {
+    const rows = makeTestRows();
+    rows.fields[1].nullable = 1;
+    const config = buildConfigFromRows(rows.fields, rows.dropdowns, { ...testDefaults });
+    const plan = buildPlan(config);
+    const specs = normalizeSpecs(config, {
+      ST_BI: { mode: 'fixed', date: '2026/11/01' },
+      'dd:D_KOUJYO': { mode: 'all', includeNull: true },
+      'dd:D_HINBAN': {
+        mode: 'multi',
+        multi: {
+          items: 'all',
+          sizeMode: 'all',
+          order: 'permutation',
+          includeEmpty: true,
+        },
+      },
+      CHK: { mode: 'all' },
+      RAD: { mode: 'all' },
+    });
+    const ctx = makeContext(config);
+
+    // A: 4+空1=5, B: 1+空1=2, NULL: 空1 → 8 × 2 × 3 = 48
+    expect(await countRows(plan, specs, ctx)).toBe(48n);
+
+    const { rows: result } = await collectRows(plan, specs, ctx, { offset: 0, limit: 100 });
+    const nullParent = result.find((row) => row.values.KOUJYO_CD === null);
+    expect(nullParent).toBeTruthy();
+    expect(nullParent.values.HINBAN).toBe('');
+    expect(nullParent.values.HINMEI).toBe('');
+  });
+
+  it('一発版はグループ全体で1ディメンション、件数は行数分', async () => {
+    const config = makeOneShotConfig();
+    const plan = buildPlan(config);
+    const specs = normalizeSpecs(config, {
+      'dd:D_ALL': { mode: 'all', includeNull: false },
+    });
+    const ctx = makeContext(config);
+
+    expect(await countRows(plan, specs, ctx)).toBe(3n);
+
+    const { rows } = await collectRows(plan, specs, ctx, { offset: 0, limit: 10 });
+    expect(rows).toHaveLength(3);
+    expect(rows[0].values).toEqual({
+      KOUJYO_CD: 'A',
+      KOUJYO: 'A工場',
+      HKN_CD: '01',
+      HKN: '棚1',
+    });
+    expect(new Set(rows.map((row) => `${row.values.KOUJYO_CD}:${row.values.HKN_CD}`)).size).toBe(3);
+  });
+
+  it('一発版の複合キーは field_id 順で作られる', async () => {
+    const config = makeOneShotConfig();
+    const group = config.dimensions.find((dimension) => dimension.id === 'dd:D_ALL');
+    const result = await fakeOptionProvider(group, {});
+    expect(result.options[0].value).toBe(
+      '[["HKN_CD","01"],["KOUJYO_CD","A"]]',
+    );
+    expect(result.options[0].label).toBe('A工場 / 棚1');
+  });
+
+  it('共有複数選択は行の順列で件数を計算し、各項目をカンマ結合する', async () => {
+    const config = makeSharedMultiConfig();
+    const plan = buildPlan(config);
+    const specs = normalizeSpecs(config, {
+      'dd:D_MULTI': {
+        mode: 'multi',
+        multi: {
+          items: 'all',
+          sizeMode: 'all',
+          order: 'permutation',
+          includeEmpty: false,
+        },
+      },
+      CHK: { mode: 'all' },
+    });
+    const ctx = makeContext(config);
+
+    // 3行の順列 15通り × CHK2 = 30（項目数2では掛けない）
+    expect(await countRows(plan, specs, ctx)).toBe(30n);
+
+    const { rows } = await collectRows(plan, specs, ctx, { offset: 0, limit: 40 });
+    expect(rows[0].values.HINBAN).toBe('H001');
+    expect(rows[0].values.HINMEI).toBe('部品1');
+  });
+
+  it('複数選択の選択行を指定すると、各項目が同じ順序でカンマ結合される', async () => {
+    const config = makeSharedMultiConfig();
+    const plan = buildPlan(config);
+    const group = config.dimensions.find((dimension) => dimension.id === 'dd:D_MULTI');
+    const options = (await fakeOptionProvider(group, {})).options;
+
+    const specs = normalizeSpecs(config, {
+      'dd:D_MULTI': {
+        mode: 'multi',
+        multi: {
+          items: [options[0].value, options[1].value],
+          sizeMode: 'fixed',
+          size: 2,
+          order: 'permutation',
+          includeEmpty: false,
+        },
+      },
+      CHK: { mode: 'all' },
+    });
+    const ctx = makeContext(config);
+
+    expect(await countRows(plan, specs, ctx)).toBe(4n);
+
+    const { rows } = await collectRows(plan, specs, ctx, { offset: 0, limit: 10 });
+    expect(rows[0].values.HINBAN).toBe('H001,H002');
+    expect(rows[0].values.HINMEI).toBe('部品1,部品2');
+    expect(rows[1].values.HINBAN).toBe('H001,H002');
+    expect(rows[1].values.HINMEI).toBe('部品1,部品2');
+    expect(rows[2].values.HINBAN).toBe('H002,H001');
+    expect(rows[2].values.HINMEI).toBe('部品2,部品1');
+  });
+
+  it('複数選択の候補が多い場合も、件数計算では値を実体化しない', async () => {
+    const config = buildConfigFromRows(
+      [
+        fieldRow({
+          field_id: 'BIG',
+          label: '大きい複数選択',
+          field_type: 'multiSelect',
+          dropdown_id: 'D_BIG',
+        }),
+      ],
+      [dropdownRow({ dropdown_id: 'D_BIG', option_sql: 'SELECT BIG FROM M_BIG' })],
+      { ...testDefaults },
+    );
+    const plan = buildPlan(config);
+    const specs = normalizeSpecs(config, {});
+    const ctx = makeContext(config, async (dimension) => ({
+      options: Array.from({ length: 10 }, (_, index) =>
+        makeOption(dimension, { BIG: `V${index}` }),
+      ),
       truncated: false,
+      warnings: [],
     }));
 
     expect(await countRows(plan, specs, ctx)).toBe(9864100n);
@@ -148,23 +241,21 @@ describe('resolve/count', () => {
   });
 
   it('カレンダーの件数計算では日付配列を実体化しない', async () => {
-    const config = {
-      version: 1,
-      defaults: { ...testDefaults },
-      fields: [
-        {
-          id: 'date',
+    const config = buildConfigFromRows(
+      [
+        fieldRow({
+          field_id: 'DATE',
           label: '日付',
-          param: 'date',
-          type: 'calendar',
-          nullable: false,
-          args: [],
-        },
+          field_type: 'calendar',
+          data_type: 'date',
+        }),
       ],
-    };
+      [],
+      { ...testDefaults },
+    );
     const plan = buildPlan(config);
     const specs = normalizeSpecs(config, {
-      date: {
+      DATE: {
         mode: 'range',
         range: {
           from: '2026/11/01',
@@ -179,30 +270,38 @@ describe('resolve/count', () => {
     expect(ctx.candidateCache.size).toBe(0);
   });
 
-  it('既定のspecを補完する', () => {
+  it('既定のspecをディメンションIDで補完する', () => {
     const config = makeTestConfig();
     const specs = normalizeSpecs(config, {});
-    expect(specs.factory.mode).toBe('all');
-    expect(specs.part.mode).toBe('multi');
-    expect(specs.part.multi.order).toBe('permutation');
-    expect(specs.kbn.mode).toBe('all');
+    expect(specs['dd:D_KOUJYO'].mode).toBe('all');
+    expect(specs['dd:D_HINBAN'].mode).toBe('multi');
+    expect(specs['dd:D_HINBAN'].multi.order).toBe('permutation');
+    expect(specs.RAD.mode).toBe('all');
   });
 
   it('不正な条件指定を拒否する', () => {
     const config = makeTestConfig();
     expect(() =>
-      normalizeSpecs(config, { date: { mode: 'fixed', date: '1999/12/31' } }),
+      normalizeSpecs(config, { ST_BI: { mode: 'fixed', date: '1999/12/31' } }),
     ).toThrow(/最小値/);
     expect(() =>
       normalizeSpecs(config, {
-        part: {
+        'dd:D_HINBAN': {
           mode: 'multi',
-          multi: { items: 'all', sizeMode: 'fixed', size: 0, order: 'permutation' },
+          multi: {
+            items: 'all',
+            sizeMode: 'fixed',
+            size: 0,
+            order: 'permutation',
+          },
         },
       }),
     ).toThrow(/1以上/);
     expect(() =>
-      normalizeSpecs(config, { kbn: { mode: 'all', includeNull: true } }),
-    ).toThrow(/nullable/);
+      normalizeSpecs(config, { 'dd:D_KOUJYO': { mode: 'all', includeNull: true } }),
+    ).toThrow(/NULLを含めることはできません/);
+    expect(() =>
+      normalizeSpecs(config, { RAD: { mode: 'all', includeNull: true } }),
+    ).toThrow(/NULLを含めることはできません/);
   });
 });

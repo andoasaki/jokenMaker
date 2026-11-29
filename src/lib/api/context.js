@@ -7,7 +7,7 @@ import { fetchOptions } from '../db/select.js';
 import { getCached, setCached } from '../db/optionCache.js';
 
 /** @typedef {import('../../types.js').AppConfig} AppConfig */
-/** @typedef {import('../../types.js').FieldConfig} FieldConfig */
+/** @typedef {import('../../types.js').DimensionConfig} DimensionConfig */
 /** @typedef {import('../../types.js').EngineContext} EngineContext */
 
 /**
@@ -19,15 +19,15 @@ function encodeKey(value) {
 }
 
 /**
- * @param {FieldConfig} field
+ * @param {DimensionConfig} dimension
  * @param {Object.<string, string|null>} argValues
  * @returns {string}
  */
-export function makeOptionCacheKey(field, argValues) {
-  const parts = (field.args || []).map(
+export function makeOptionCacheKey(dimension, argValues) {
+  const parts = (dimension.args || []).map(
     (arg) => `${arg.name}=${encodeKey(argValues[arg.name])}`,
   );
-  return `${field.id}\u0000${field.sql || ''}|${parts.join('&')}`;
+  return `${dimension.id}\u0000${dimension.sql || ''}|${parts.join('&')}`;
 }
 
 /**
@@ -37,7 +37,7 @@ export function makeOptionCacheKey(field, argValues) {
  */
 export function createContext(config, options = {}) {
   const refresh = Boolean(options.refresh);
-  /** @type {Map<string, (string|null)[]>} */
+  /** @type {Map<string, import('../../types.js').Candidate[]>} */
   const candidateCache = new Map();
   /** @type {Map<string, bigint>} */
   const countCache = new Map();
@@ -47,16 +47,19 @@ export function createContext(config, options = {}) {
   const maxOptionQueries = Number(process.env.MAX_OPTION_QUERIES || 5_000);
 
   /**
-   * @param {FieldConfig} field
+   * @param {DimensionConfig} dimension
    * @param {Object.<string, string|null>} argValues
    * @returns {Promise<import('../../types.js').OptionResult>}
    */
-  async function optionProvider(field, argValues) {
-    const key = makeOptionCacheKey(field, argValues);
+  async function optionProvider(dimension, argValues) {
+    const key = makeOptionCacheKey(dimension, argValues);
 
     if (!refresh) {
       const cached = getCached(key);
-      if (cached) return cached;
+      if (cached) {
+        for (const warning of cached.warnings || []) warnings.add(warning);
+        return cached;
+      }
     }
 
     optionQueryCount += 1;
@@ -66,7 +69,8 @@ export function createContext(config, options = {}) {
       );
     }
 
-    const result = await fetchOptions(field, argValues);
+    const result = await fetchOptions(dimension, argValues);
+    for (const warning of result.warnings || []) warnings.add(warning);
     setCached(key, result);
     return result;
   }

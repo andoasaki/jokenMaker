@@ -8,7 +8,11 @@
  */
 
 /**
- * @typedef {'string'|'decimal'|'date'} ArgType
+ * @typedef {'varchar'|'decimal'|'date'} DataType
+ */
+
+/**
+ * @typedef {'varchar'|'decimal'|'date'} ArgType
  */
 
 /**
@@ -20,50 +24,54 @@
  */
 
 /**
+ * 選択肢。
+ * - 単一項目（radio）: value は '0','1',...
+ * - ドロップダウングループ: value は複合キー、values はグループ内の全項目値
  * @typedef {Object} Option
  * @property {string} value
  * @property {string} label
+ * @property {Object.<string, string|null>} [values]
  */
 
 /**
  * @typedef {Object} ArgConfig
  * @property {string} name SQL内のパラメータ名（@name）
  * @property {string} from 値を供給する項目ID
- * @property {ArgType} [type] 引数の型。設定検証時に既定値が補完される
+ * @property {ArgType} type
  */
 
 /**
- * @typedef {Object} BaseField
+ * @typedef {Object} FieldConfig
  * @property {string} id
  * @property {string} label
- * @property {string} param
+ * @property {boolean} isParameter
+ * @property {number} displayOrder
+ * @property {DataType} dataType
  * @property {FieldType} type
- * @property {boolean} [nullable]
+ * @property {string|null} dropdownId
+ * @property {string[]|null} optionLabels
+ * @property {boolean} nullable
+ * @property {Option[]} [options] radio の選択肢
+ */
+
+/**
+ * @typedef {Object} DimensionConfig
+ * @property {string} id
+ * @property {'field'|'dropdownGroup'} kind
+ * @property {FieldType} type
+ * @property {string} label
+ * @property {string[]} fieldIds
+ * @property {string[]} parameterFieldIds
+ * @property {string[]} labelFieldIds
+ * @property {string[]} keyFieldIds 複合キーを作るパラメータ項目（field_id順）
+ * @property {boolean} nullable
+ * @property {string|null} [dropdownId]
+ * @property {string|null} [dropdownName]
+ * @property {string} [sql]
  * @property {ArgConfig[]} [args]
- */
-
-/**
- * @typedef {BaseField & {type: 'checkbox'}} CheckboxField
- */
-
-/**
- * @typedef {BaseField & {type: 'calendar'}} CalendarField
- */
-
-/**
- * @typedef {BaseField & {type: 'radio', options: Option[]}} RadioField
- */
-
-/**
- * @typedef {BaseField & {type: 'dropdown', sql: string}} DropdownField
- */
-
-/**
- * @typedef {BaseField & {type: 'multiSelect', sql: string}} MultiSelectField
- */
-
-/**
- * @typedef {CheckboxField|CalendarField|RadioField|DropdownField|MultiSelectField} FieldConfig
+ * @property {Option[]} [options] 単一radio用
+ * @property {FieldConfig} [field] 単一項目用
+ * @property {FieldConfig[]} fields グループ／単一項目の構成項目
  */
 
 /**
@@ -80,7 +88,8 @@
  * @typedef {Object} AppConfig
  * @property {number} version
  * @property {Defaults} defaults
- * @property {FieldConfig[]} fields
+ * @property {FieldConfig[]} fields 出力対象を含む全項目
+ * @property {DimensionConfig[]} dimensions テスト次元
  */
 
 /**
@@ -101,7 +110,7 @@
 
 /**
  * @typedef {Object} MultiSpec
- * @property {'all'|string[]} items
+ * @property {'all'|string[]} items 複合キーの配列
  * @property {'all'|'fixed'} sizeMode
  * @property {number} [size]
  * @property {OrderMode} order
@@ -111,7 +120,7 @@
 /**
  * @typedef {Object} FieldSpec
  * @property {'all'|'selected'|'fixed'|'range'|'multi'} mode
- * @property {string[]} [values]
+ * @property {string[]} [values] スカラー値または複合キー
  * @property {boolean} [includeNull]
  * @property {string} [date]
  * @property {RangeSpec} [range]
@@ -120,6 +129,13 @@
 
 /**
  * @typedef {Object.<string, FieldSpec>} Specs
+ */
+
+/**
+ * @typedef {Object} Candidate
+ * @property {Object.<string, string|null>} values
+ * @property {string|null} optionKey
+ * @property {string} key
  */
 
 /**
@@ -132,18 +148,14 @@
  * @typedef {Object} OptionResult
  * @property {Option[]} options
  * @property {boolean} truncated
- */
-
-/**
- * @typedef {Object} OptionProvider
- * @property {(field: FieldConfig, argValues: Object.<string, string|null>) => Promise<OptionResult>} getOptions
+ * @property {string[]} [warnings]
  */
 
 /**
  * @typedef {Object} EngineContext
  * @property {AppConfig} config
- * @property {(field: FieldConfig, argValues: Object.<string, string|null>) => Promise<OptionResult>} optionProvider
- * @property {Map<string, string|null[]>} candidateCache
+ * @property {(dimension: DimensionConfig, argValues: Object.<string, string|null>) => Promise<OptionResult>} optionProvider
+ * @property {Map<string, Candidate[]>} candidateCache
  * @property {Map<string, bigint>} [countCache]
  * @property {Set<string>} warnings
  */
@@ -151,10 +163,12 @@
 /**
  * @typedef {Object} Plan
  * @property {AppConfig} config
- * @property {FieldConfig[]} order
- * @property {Map<string, FieldConfig>} byId
- * @property {Map<string, string[]>} deps
- * @property {Map<string, number>} position
+ * @property {DimensionConfig[]} order
+ * @property {Map<string, DimensionConfig>} byDimensionId
+ * @property {Map<string, DimensionConfig>} dimensionByFieldId
+ * @property {Map<string, string[]>} deps 子ディメンションID → 親ディメンションID
+ * @property {Map<string, number>} position ディメンションID → 展開順
+ * @property {Map<string, number>} fieldPosition 項目ID → 所属ディメンションの展開順
  */
 
 export {};

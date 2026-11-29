@@ -3,10 +3,12 @@ import {
   combinationCount,
   countMulti,
   listMulti,
+  listMultiIndexes,
   permutationCount,
   resolveSizeRange,
   selectUniverse,
 } from '../lib/enumerate/multi.js';
+import { LimitError } from '../lib/errors.js';
 
 const base = {
   items: 'all',
@@ -83,5 +85,44 @@ describe('multi select engine', () => {
     expect(() =>
       listMulti(['A'], { ...base, sizeMode: 'fixed', size: 2 }, { fieldLabel: '品番' }),
     ).toThrow(/超えています/);
+  });
+
+  it('行インデックスの順列を生成する', () => {
+    const indexes = listMultiIndexes(3, base);
+    expect(indexes).toHaveLength(15);
+    expect(indexes[0]).toEqual([0]);
+    expect(indexes).toContainEqual([0, 1, 2]);
+    expect(indexes).toContainEqual([2, 1, 0]);
+  });
+
+  it('行インデックスの空選択を先頭に追加する', () => {
+    const indexes = listMultiIndexes(3, { ...base, includeEmpty: true });
+    expect(indexes).toHaveLength(16);
+    expect(indexes[0]).toEqual([]);
+  });
+
+  it('対象行が0件の場合は空選択のみ', () => {
+    expect(listMultiIndexes(0, base)).toEqual([]);
+    expect(listMultiIndexes(0, { ...base, includeEmpty: true })).toEqual([[]]);
+  });
+
+  it('行インデックスの組合せを生成する', () => {
+    const indexes = listMultiIndexes(3, {
+      ...base,
+      sizeMode: 'fixed',
+      size: 2,
+      order: 'combination',
+    });
+    expect(indexes).toEqual([
+      [0, 1],
+      [0, 2],
+      [1, 2],
+    ]);
+  });
+
+  it('生成上限を超える場合はエラー', () => {
+    expect(() => listMultiIndexes(10, base, { maxMaterialize: 1000 })).toThrow(
+      LimitError,
+    );
   });
 });

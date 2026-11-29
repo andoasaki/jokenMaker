@@ -1,9 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { todayString } from '@/lib/enumerate/date.js';
 import CountSummary from './CountSummary.jsx';
-import FieldCard from './FieldCard.jsx';
+import DimensionCard from './DimensionCard.jsx';
 import ResultTable from './ResultTable.jsx';
 import { parseApiError } from './ui.js';
 
@@ -11,18 +11,18 @@ const PAGE_SIZE = 200;
 
 /**
  * @param {any} config
- * @returns {any}
+ * @returns {Record<string, any>}
  */
 function initialSpecs(config) {
   /** @type {Record<string, any>} */
   const specs = {};
-  for (const field of config.fields) {
-    if (field.type === 'checkbox') {
-      specs[field.id] = { mode: 'all' };
-    } else if (field.type === 'calendar') {
-      specs[field.id] = { mode: 'fixed', date: todayString() };
-    } else if (field.type === 'multiSelect') {
-      specs[field.id] = {
+  for (const dimension of config.dimensions) {
+    if (dimension.type === 'checkbox') {
+      specs[dimension.id] = { mode: 'all' };
+    } else if (dimension.type === 'calendar') {
+      specs[dimension.id] = { mode: 'fixed', date: todayString() };
+    } else if (dimension.type === 'multiSelect') {
+      specs[dimension.id] = {
         mode: 'multi',
         multi: {
           items: 'all',
@@ -32,7 +32,7 @@ function initialSpecs(config) {
         },
       };
     } else {
-      specs[field.id] = { mode: 'all', includeNull: false };
+      specs[dimension.id] = { mode: 'all', includeNull: false };
     }
   }
   return specs;
@@ -71,11 +71,22 @@ async function postJson(url, body) {
   return data;
 }
 
+/**
+ * @param {Record<string, any>} prev
+ * @param {Set<string>} keys
+ * @returns {Record<string, any>}
+ */
+function omitKeys(prev, keys) {
+  const next = { ...prev };
+  for (const key of keys) delete next[key];
+  return next;
+}
+
 export default function App({ config }) {
   const [specs, setSpecs] = useState(() => initialSpecs(config));
   const [mode, setMode] = useState('full');
   const [headerMode, setHeaderMode] = useState('param');
-  const [optionsByField, setOptionsByField] = useState({});
+  const [optionsByDimension, setOptionsByDimension] = useState({});
   const [optionsLoading, setOptionsLoading] = useState({});
   const [optionsErrors, setOptionsErrors] = useState({});
   const [optionsWarnings, setOptionsWarnings] = useState({});
@@ -85,6 +96,31 @@ export default function App({ config }) {
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
 
+  const fieldsById = useMemo(
+    () => new Map(config.fields.map((field) => [field.id, field])),
+    [config],
+  );
+
+  const childrenByDimension = useMemo(() => {
+    /** @type {Map<string, string>} */
+    const fieldToDimension = new Map();
+    for (const dimension of config.dimensions) {
+      for (const fieldId of dimension.fieldIds) {
+        fieldToDimension.set(fieldId, dimension.id);
+      }
+    }
+
+    /** @type {Map<string, Set<string>>} */
+    const children = new Map(config.dimensions.map((dimension) => [dimension.id, new Set()]));
+    for (const dimension of config.dimensions) {
+      for (const arg of dimension.args || []) {
+        const parentId = fieldToDimension.get(arg.from);
+        if (parentId) children.get(parentId)?.add(dimension.id);
+      }
+    }
+    return children;
+  }, [config]);
+
   const clearOutputs = useCallback(() => {
     setEstimate(null);
     setResult(null);
@@ -92,77 +128,66 @@ export default function App({ config }) {
     setError(null);
   }, []);
 
-  const updateSpec = (fieldId, next) => {
-    setSpecs((prev) => ({ ...prev, [fieldId]: next }));
-    // 親項目が変わった場合、子項目の選択肢は古くなるため破棄する
-    setOptionsByField((prev) => {
-      const updated = { ...prev };
-      for (const field of config.fields) {
-        if ((field.args || []).some((arg) => arg.from === fieldId)) {
-          delete updated[field.id];
-        }
-      }
-      return updated;
-    });
-    setOptionsWarnings((prev) => {
-      const updated = { ...prev };
-      for (const field of config.fields) {
-        if ((field.args || []).some((arg) => arg.from === fieldId)) {
-          delete updated[field.id];
-        }
-      }
-      return updated;
-    });
-    setOptionsErrors((prev) => {
-      const updated = { ...prev };
-      for (const field of config.fields) {
-        if ((field.args || []).some((arg) => arg.from === fieldId)) {
-          delete updated[field.id];
-        }
-      }
-      return updated;
-    });
+  const updateSpec = (dimensionId, next) => {
+    setSpecs((prev) => ({ ...prev, [dimensionId]: next }));
+
+    const children = childrenByDimension.get(dimensionId) || new Set();
+    if (children.size > 0) {
+      setOptionsByDimension((prev) => omitKeys(prev, children));
+      setOptionsWarnings((prev) => omitKeys(prev, children));
+      setOptionsErrors((prev) => omitKeys(prev, children));
+    }
+
     clearOutputs();
   };
 
   const loadOptions = useCallback(
-    async (fieldId, refresh = false) => {
-      setOptionsLoading((prev) => ({ ...prev, [fieldId]: true }));
-      setOptionsErrors((prev) => ({ ...prev, [fieldId]: null }));
+    async (dimensionId, refresh = false) => {
+      setOptionsLoading((prev) => ({ ...prev, [dimensionId]: true }));
+      setOptionsErrors((prev) => ({ ...prev, [dimensionId]: null }));
       try {
-        const data = await postJson('/api/options', { fieldId, specs, refresh });
-        setOptionsByField((prev) => ({ ...prev, [fieldId]: data.options || [] }));
-        setOptionsWarnings((prev) => ({ ...prev, [fieldId]: data.warnings || [] }));
+        const data = await postJson('/api/options', { dimensionId, specs, refresh });
+        setOptionsByDimension((prev) => ({ ...prev, [dimensionId]: data.options || [] }));
+        setOptionsWarnings((prev) => ({ ...prev, [dimensionId]: data.warnings || [] }));
       } catch (err) {
         setOptionsErrors((prev) => ({
           ...prev,
-          [fieldId]: err instanceof Error ? err.message : String(err),
+          [dimensionId]: err instanceof Error ? err.message : String(err),
         }));
-        setOptionsWarnings((prev) => ({ ...prev, [fieldId]: [] }));
+        setOptionsWarnings((prev) => ({ ...prev, [dimensionId]: [] }));
       } finally {
-        setOptionsLoading((prev) => ({ ...prev, [fieldId]: false }));
+        setOptionsLoading((prev) => ({ ...prev, [dimensionId]: false }));
       }
     },
     [specs],
   );
 
-  // 引数なしのドロップダウン／複数選択は初期表示時に選択肢を取得する
+  // 引数なしのドロップダウングループは初期表示時に選択肢を取得する
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      for (const field of config.fields) {
-        if ((field.type === 'dropdown' || field.type === 'multiSelect') && !field.hasArgs) {
-          try {
-            const data = await postJson('/api/options', { fieldId: field.id, specs: {} });
-            if (cancelled) return;
-            setOptionsByField((prev) => ({ ...prev, [field.id]: data.options || [] }));
-            setOptionsWarnings((prev) => ({ ...prev, [field.id]: data.warnings || [] }));
-          } catch (err) {
-            if (cancelled) return;
-            setOptionsErrors((prev) => ({
-              ...prev,
-              [field.id]: err instanceof Error ? err.message : String(err),
-            }));
+      for (const dimension of config.dimensions) {
+        if (dimension.kind !== 'dropdownGroup') continue;
+        if ((dimension.args || []).length > 0) continue;
+
+        setOptionsLoading((prev) => ({ ...prev, [dimension.id]: true }));
+        try {
+          const data = await postJson('/api/options', {
+            dimensionId: dimension.id,
+            specs: {},
+          });
+          if (cancelled) return;
+          setOptionsByDimension((prev) => ({ ...prev, [dimension.id]: data.options || [] }));
+          setOptionsWarnings((prev) => ({ ...prev, [dimension.id]: data.warnings || [] }));
+        } catch (err) {
+          if (cancelled) return;
+          setOptionsErrors((prev) => ({
+            ...prev,
+            [dimension.id]: err instanceof Error ? err.message : String(err),
+          }));
+        } finally {
+          if (!cancelled) {
+            setOptionsLoading((prev) => ({ ...prev, [dimension.id]: false }));
           }
         }
       }
@@ -260,7 +285,7 @@ export default function App({ config }) {
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       setError({
         message: err instanceof Error ? err.message : String(err),
@@ -272,15 +297,41 @@ export default function App({ config }) {
     }
   };
 
+  const reloadConfig = async () => {
+    setBusy('reload');
+    setError(null);
+    try {
+      await postJson('/api/config/reload', {});
+      window.location.reload();
+    } catch (err) {
+      setError({
+        message: err instanceof Error ? err.message : String(err),
+        // @ts-ignore
+        details: err?.details || [],
+      });
+      setBusy(null);
+    }
+  };
+
   const disabled = busy !== null;
 
   return (
     <main className="container-xxl py-4">
-      <header className="mb-4">
-        <h1 className="h3 mb-1">検索条件テストケース生成</h1>
-        <p className="text-secondary mb-0">
-          検索条件の組み合わせを生成し、画面確認とCSV出力を行います。検索の実行は行いません。
-        </p>
+      <header className="mb-4 d-flex flex-wrap justify-content-between align-items-start gap-2">
+        <div>
+          <h1 className="h3 mb-1">検索条件テストケース生成</h1>
+          <p className="text-secondary mb-0">
+            設定DBから検索条件を読み込み、条件の組み合わせを生成します。検索の実行は行いません。
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-sm btn-outline-secondary"
+          onClick={reloadConfig}
+          disabled={disabled}
+        >
+          {busy === 'reload' ? '再読込中...' : '設定を再読込'}
+        </button>
       </header>
 
       {error && (
@@ -297,17 +348,18 @@ export default function App({ config }) {
       )}
 
       <div className="row g-3">
-        {config.fields.map((field) => (
-          <div className="col-12 col-xl-6" key={field.id}>
-            <FieldCard
-              field={field}
-              spec={specs[field.id]}
-              onChange={(next) => updateSpec(field.id, next)}
-              options={optionsByField[field.id]}
-              optionsLoading={Boolean(optionsLoading[field.id])}
-              optionsError={optionsErrors[field.id]}
-              optionsWarnings={optionsWarnings[field.id] || []}
-              onLoadOptions={(refresh) => loadOptions(field.id, refresh)}
+        {config.dimensions.map((dimension) => (
+          <div className="col-12 col-xl-6" key={dimension.id}>
+            <DimensionCard
+              dimension={dimension}
+              fieldsById={fieldsById}
+              spec={specs[dimension.id]}
+              onChange={(next) => updateSpec(dimension.id, next)}
+              options={optionsByDimension[dimension.id]}
+              optionsLoading={Boolean(optionsLoading[dimension.id])}
+              optionsError={optionsErrors[dimension.id]}
+              optionsWarnings={optionsWarnings[dimension.id] || []}
+              onLoadOptions={(refresh) => loadOptions(dimension.id, refresh)}
               defaults={config.defaults}
             />
           </div>
@@ -406,13 +458,13 @@ export default function App({ config }) {
                     CSV作成中...
                   </>
                 ) : (
-                  'CSVダウンロード'
+                  'CSVダウンロード（パラメータのみ）'
                 )}
               </button>
             </div>
           </div>
           <div className="form-text mt-2">
-            CSVは現在の条件から直接生成します。結果テーブルの表示は先頭200件ずつです。
+            CSVはパラメータ項目のみ出力します。画面の結果テーブルには表示用のラベル項目も表示します。
           </div>
         </div>
       </div>

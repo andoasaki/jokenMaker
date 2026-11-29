@@ -19,12 +19,15 @@ export default async function Page() {
           <h2 className="h5 alert-heading">設定ファイルの読み込みに失敗しました</h2>
           <p className="mb-2">{message}</p>
           {details.length > 0 && (
-            <ul className="mb-0 small">
+            <ul className="mb-2 small">
               {details.map((detail, index) => (
                 <li key={index}>{detail}</li>
               ))}
             </ul>
           )}
+          <a className="btn btn-sm btn-outline-secondary" href="/">
+            再試行
+          </a>
         </div>
       </main>
     );

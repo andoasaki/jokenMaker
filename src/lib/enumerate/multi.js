@@ -142,7 +142,43 @@ function* combinations(n, k) {
 }
 
 /**
+ * 複数選択の選択行インデックス列を生成する。
+ * 空選択を含める場合は先頭に [] を返す。
+ * @param {number} n 対象行数
+ * @param {MultiSpec} multi
+ * @param {{label?: string, maxMaterialize?: number}} [options]
+ * @returns {number[][]}
+ */
+export function listMultiIndexes(n, multi, options = {}) {
+  const label = options.label || '複数選択';
+  const maxMaterialize = options.maxMaterialize ?? 1_000_000;
+  const total = countMulti(n, multi);
+
+  if (total > BigInt(maxMaterialize)) {
+    throw new LimitError(
+      `${label}の候補が多いため生成できません（${total.toString()} 通り）。対象行や選択数を絞ってください`,
+    );
+  }
+
+  /** @type {number[][]} */
+  const out = [];
+  if (multi.includeEmpty) out.push([]);
+
+  const { min, max } = resolveSizeRange(n, multi);
+  for (let k = min; k <= max; k += 1) {
+    if (multi.order === 'permutation') {
+      for (const indexes of permutations(n, k)) out.push(indexes);
+    } else {
+      for (const indexes of combinations(n, k)) out.push(indexes);
+    }
+  }
+
+  return out;
+}
+
+/**
  * 複数選択の候補値（カンマ区切り文字列）を生成する。
+ * 単一項目の複数選択用。グループでは listMultiIndexes を使用する。
  * @param {string[]} allValues 選択肢の全値
  * @param {MultiSpec} multi
  * @param {{fieldLabel?: string, maxMaterialize?: number}} [options]

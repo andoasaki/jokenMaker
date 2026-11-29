@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 
 export default function ScalarSpecEditor({
-  field,
+  target,
   spec,
   onChange,
   options,
@@ -11,13 +11,14 @@ export default function ScalarSpecEditor({
   optionsError,
   optionsWarnings = [],
   onLoadOptions,
+  staticOptions,
 }) {
   const [filter, setFilter] = useState('');
 
   const list = useMemo(() => {
-    if (field.type === 'radio') return field.options || [];
+    if (target.type === 'radio') return staticOptions || [];
     return options || [];
-  }, [field, options]);
+  }, [target.type, staticOptions, options]);
 
   const hasList = list.length > 0;
   const mode = spec.mode || 'all';
@@ -28,7 +29,7 @@ export default function ScalarSpecEditor({
     if (nextMode === 'selected') {
       const initialValues = hasList ? list.map((option) => option.value) : [];
       onChange({ mode: 'selected', values: initialValues, includeNull });
-      if (field.type === 'dropdown' && !hasList && !optionsLoading) {
+      if (target.type === 'dropdown' && !hasList && !optionsLoading) {
         onLoadOptions?.();
       }
       return;
@@ -65,12 +66,12 @@ export default function ScalarSpecEditor({
         <input
           className="form-check-input"
           type="radio"
-          name={`${field.id}-mode`}
-          id={`${field.id}-all`}
+          name={`${target.id}-mode`}
+          id={`${target.id}-all`}
           checked={mode === 'all'}
           onChange={() => handleMode('all')}
         />
-        <label className="form-check-label" htmlFor={`${field.id}-all`}>
+        <label className="form-check-label" htmlFor={`${target.id}-all`}>
           すべて
           {hasList && <span className="text-secondary ms-1">（{list.length}件）</span>}
         </label>
@@ -79,22 +80,22 @@ export default function ScalarSpecEditor({
         <input
           className="form-check-input"
           type="radio"
-          name={`${field.id}-mode`}
-          id={`${field.id}-selected`}
+          name={`${target.id}-mode`}
+          id={`${target.id}-selected`}
           checked={mode === 'selected'}
           onChange={() => handleMode('selected')}
         />
-        <label className="form-check-label" htmlFor={`${field.id}-selected`}>
+        <label className="form-check-label" htmlFor={`${target.id}-selected`}>
           個別に指定
         </label>
       </div>
 
-      {field.nullable && (
+      {target.nullable && (
         <div className="form-check mt-2">
           <input
             className="form-check-input"
             type="checkbox"
-            id={`${field.id}-null`}
+            id={`${target.id}-null`}
             checked={includeNull}
             onChange={(event) => {
               const next = { ...spec, includeNull: event.target.checked };
@@ -102,7 +103,7 @@ export default function ScalarSpecEditor({
               onChange(next);
             }}
           />
-          <label className="form-check-label" htmlFor={`${field.id}-null`}>
+          <label className="form-check-label" htmlFor={`${target.id}-null`}>
             NULL（未選択）も含める
           </label>
         </div>
@@ -167,14 +168,18 @@ export default function ScalarSpecEditor({
                     <input
                       className="form-check-input"
                       type="checkbox"
-                      id={`${field.id}-opt-${index}`}
+                      id={`${target.id}-opt-${index}`}
                       checked={selected.has(option.value)}
                       onChange={() => toggleValue(option.value)}
                     />
-                    <label className="form-check-label" htmlFor={`${field.id}-opt-${index}`}>
-                      <span className="jm-value">{option.value}</span>
-                      {option.label !== option.value && (
-                        <span className="text-secondary ms-2 small">{option.label}</span>
+                    <label className="form-check-label" htmlFor={`${target.id}-opt-${index}`}>
+                      <span className="fw-semibold">{option.label}</span>
+                      {target.kind === 'dropdownGroup' && option.values && (
+                        <span className="text-secondary ms-2 small">
+                          {target.parameterFieldIds
+                            .map((fieldId) => `${fieldId}=${option.values?.[fieldId] ?? ''}`)
+                            .join(' / ')}
+                        </span>
                       )}
                     </label>
                   </div>

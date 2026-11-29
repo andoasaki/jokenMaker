@@ -1,8 +1,6 @@
 /**
  * ペアワイズ（2因子間網羅）ケース生成。
- *
- * 直積をスキャンし、未カバーの値ペアを1つ以上含む行を採用する。
- * 最後に逆順で冗長行を削除する。
+ * 共有ドロップダウンは1ディメンションとして扱う。
  */
 
 import { LimitError } from '../errors.js';
@@ -11,6 +9,24 @@ import { iterateRows } from './count.js';
 /** @typedef {import('../../types.js').Plan} Plan */
 /** @typedef {import('../../types.js').Specs} Specs */
 /** @typedef {import('../../types.js').EngineContext} EngineContext */
+/** @typedef {import('../../types.js').DimensionConfig} DimensionConfig */
+
+/**
+ * @param {DimensionConfig} dimension
+ * @param {Object.<string, string|null>} assigned
+ * @returns {string|null}
+ */
+function dimensionValue(dimension, assigned) {
+  if (dimension.kind === 'field') {
+    return assigned[dimension.fieldIds[0]] ?? null;
+  }
+  return JSON.stringify(
+    dimension.fieldIds
+      .slice()
+      .sort()
+      .map((fieldId) => [fieldId, assigned[fieldId] ?? null]),
+  );
+}
 
 /**
  * @param {Plan} plan
@@ -21,22 +37,22 @@ import { iterateRows } from './count.js';
  */
 export async function buildPairwise(plan, specs, ctx, options = {}) {
   const scanLimit = options.scanLimit ?? 300_000;
-  const fields = plan.order;
+  const dimensions = plan.order;
 
-  if (fields.length === 0) {
-    throw new LimitError('ペアワイズ生成には1つ以上の項目が必要です');
+  if (dimensions.length === 0) {
+    throw new LimitError('ペアワイズ生成には1つ以上の条件が必要です');
   }
 
   /** @type {Map<string, Map<string, number>>} */
-  const valueIds = new Map(fields.map((field) => [field.id, new Map()]));
+  const valueIds = new Map(dimensions.map((dimension) => [dimension.id, new Map()]));
 
   /**
-   * @param {string} fieldId
+   * @param {string} dimensionId
    * @param {string|null} value
    * @returns {number}
    */
-  function valueId(fieldId, value) {
-    const map = /** @type {Map<string, number>} */ (valueIds.get(fieldId));
+  function valueId(dimensionId, value) {
+    const map = /** @type {Map<string, number>} */ (valueIds.get(dimensionId));
     const key = value === null || value === undefined ? '\u0000NULL' : `v:${value}`;
     const existing = map.get(key);
     if (existing !== undefined) return existing;
@@ -52,12 +68,12 @@ export async function buildPairwise(plan, specs, ctx, options = {}) {
   function pairsOf(values) {
     /** @type {string[]} */
     const pairs = [];
-    for (let i = 0; i < fields.length; i += 1) {
-      const fieldA = fields[i];
-      const idA = valueId(fieldA.id, values[fieldA.id] ?? null);
-      for (let j = i + 1; j < fields.length; j += 1) {
-        const fieldB = fields[j];
-        const idB = valueId(fieldB.id, values[fieldB.id] ?? null);
+    for (let i = 0; i < dimensions.length; i += 1) {
+      const dimensionA = dimensions[i];
+      const idA = valueId(dimensionA.id, dimensionValue(dimensionA, values));
+      for (let j = i + 1; j < dimensions.length; j += 1) {
+        const dimensionB = dimensions[j];
+        const idB = valueId(dimensionB.id, dimensionValue(dimensionB, values));
         pairs.push(`${i}:${idA}|${j}:${idB}`);
       }
     }
@@ -78,7 +94,7 @@ export async function buildPairwise(plan, specs, ctx, options = {}) {
       );
     }
 
-    if (fields.length === 1) {
+    if (dimensions.length === 1) {
       selected.push(values);
       continue;
     }
@@ -98,7 +114,7 @@ export async function buildPairwise(plan, specs, ctx, options = {}) {
     }
   }
 
-  if (fields.length === 1) {
+  if (dimensions.length === 1) {
     return { rows: selected, scanned };
   }
 

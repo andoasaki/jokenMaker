@@ -1,12 +1,14 @@
 /**
- * YAML設定ファイルの読み込み。mtimeが変わった場合に再読み込みする。
+ * 設定用テーブルから設定を読み込む。
+ * 設定SQLは config/sql/load-config.sql（1ファイル・2結果セット）。
  */
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import YAML from 'yaml';
+import { getPool } from '../db/pool.js';
 import { ConfigError } from '../errors.js';
-import { validateConfig } from './schema.js';
+import { buildConfigFromRows, resolveDefaults } from './build.js';
+import { assertReadOnlySql } from './sql.js';
 
 /** @typedef {import('../../types.js').AppConfig} AppConfig */
 
@@ -16,13 +18,12 @@ import { validateConfig } from './schema.js';
 let cache = { path: '', mtimeMs: -1, config: null };
 
 /**
- * 設定ファイルの既定パス。
  * @returns {string}
  */
-function defaultConfigPath() {
+function resolveConfigSqlPath() {
   return path.resolve(
     /* turbopackIgnore: true */
-    process.env.CONFIG_PATH || path.join(process.cwd(), 'config', 'search-fields.yaml'),
+    process.env.CONFIG_SQL_PATH || path.join(process.cwd(), 'config', 'sql', 'load-config.sql'),
   );
 }
 
@@ -30,46 +31,73 @@ function defaultConfigPath() {
  * @returns {Promise<AppConfig>}
  */
 export async function loadConfig() {
-  const filePath = defaultConfigPath();
+  const sqlPath = resolveConfigSqlPath();
 
   let stat;
   try {
-    stat = await fs.stat(filePath);
+    stat = await fs.stat(sqlPath);
   } catch (error) {
     const code = /** @type {{code?: string}} */ (error).code;
     if (code === 'ENOENT') {
-      throw new ConfigError(`設定ファイルが見つかりません: ${filePath}`);
+      throw new ConfigError(`設定SQLが見つかりません: ${sqlPath}`);
     }
-    throw new ConfigError(`設定ファイルを確認できません: ${filePath}`, {
+    throw new ConfigError(`設定SQLを確認できません: ${sqlPath}`, {
       details: [error instanceof Error ? error.message : String(error)],
     });
   }
 
-  if (cache.path === filePath && cache.mtimeMs === stat.mtimeMs && cache.config) {
+  if (cache.path === sqlPath && cache.mtimeMs === stat.mtimeMs && cache.config) {
     return cache.config;
   }
 
-  let text;
+  let sqlText;
   try {
-    text = await fs.readFile(filePath, 'utf8');
+    sqlText = await fs.readFile(sqlPath, 'utf8');
   } catch (error) {
-    throw new ConfigError(`設定ファイルを読み込めません: ${filePath}`, {
+    throw new ConfigError(`設定SQLを読み込めません: ${sqlPath}`, {
       details: [error instanceof Error ? error.message : String(error)],
     });
   }
 
-  let raw;
   try {
-    raw = YAML.parse(text);
+    assertReadOnlySql(sqlText, '設定SQL', { allowMultiple: true });
   } catch (error) {
-    throw new ConfigError(`YAMLの解析に失敗しました: ${filePath}`, {
+    throw new ConfigError(error instanceof Error ? error.message : String(error));
+  }
+
+  let result;
+  try {
+    const pool = await getPool();
+    const request = pool.request();
+    result = await request.query(sqlText);
+  } catch (error) {
+    throw new ConfigError('設定SQLの実行に失敗しました', {
       details: [error instanceof Error ? error.message : String(error)],
     });
   }
 
-  const config = validateConfig(raw, filePath);
-  cache = { path: filePath, mtimeMs: stat.mtimeMs, config };
+  const recordsets = result.recordsets || [];
+  if (recordsets.length < 2) {
+    throw new ConfigError(
+      '設定SQLは2つの結果セットを返してください（1つ目: 検索条件項目、2つ目: ドロップダウン設定）',
+      {
+        details: [`実際の結果セット数: ${recordsets.length}`],
+      },
+    );
+  }
+
+  const config = buildConfigFromRows(recordsets[0] || [], recordsets[1] || [], resolveDefaults());
+  cache = { path: sqlPath, mtimeMs: stat.mtimeMs, config };
   return config;
+}
+
+/**
+ * 設定キャッシュを破棄して再読み込みする。
+ * @returns {Promise<AppConfig>}
+ */
+export async function reloadConfig() {
+  cache = { path: '', mtimeMs: -1, config: null };
+  return loadConfig();
 }
 
 /**

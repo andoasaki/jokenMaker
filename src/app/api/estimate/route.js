@@ -55,13 +55,21 @@ export async function POST(request) {
       ctx.warnings.add('条件に一致するケースがありません');
     }
 
-    /** @type {Array<{id: string, label: string, dependent: boolean, count: number|string|null, error?: string}>} */
-    const fieldSummaries = [];
-    for (const field of config.fields) {
-      if ((field.args || []).length > 0) {
-        fieldSummaries.push({
-          id: field.id,
-          label: field.label,
+    /** @type {Array<{id: string, label: string, type: string, dependent: boolean, count: number|string|null, fieldIds: string[], parameterFieldIds: string[], labelFieldIds: string[], error?: string}>} */
+    const dimensionSummaries = [];
+    for (const dimension of config.dimensions) {
+      const base = {
+        id: dimension.id,
+        label: dimension.label,
+        type: dimension.type,
+        fieldIds: [...dimension.fieldIds],
+        parameterFieldIds: [...dimension.parameterFieldIds],
+        labelFieldIds: [...dimension.labelFieldIds],
+      };
+
+      if ((dimension.args || []).length > 0) {
+        dimensionSummaries.push({
+          ...base,
           dependent: true,
           count: null,
         });
@@ -69,17 +77,20 @@ export async function POST(request) {
       }
 
       try {
-        const count = await resolveCandidateCount(field, {}, specs[field.id], ctx);
-        fieldSummaries.push({
-          id: field.id,
-          label: field.label,
+        const count = await resolveCandidateCount(
+          dimension,
+          {},
+          specs[dimension.id],
+          ctx,
+        );
+        dimensionSummaries.push({
+          ...base,
           dependent: false,
           count: serializeCount(count),
         });
       } catch (error) {
-        fieldSummaries.push({
-          id: field.id,
-          label: field.label,
+        dimensionSummaries.push({
+          ...base,
           dependent: false,
           count: null,
           error: error instanceof Error ? error.message : String(error),
@@ -106,7 +117,7 @@ export async function POST(request) {
         pairwiseComputed,
         maxCases,
         sampleRows: samples,
-        fieldSummaries,
+        dimensionSummaries,
         warnings: [...ctx.warnings],
       },
       { headers: { 'Cache-Control': 'no-store' } },

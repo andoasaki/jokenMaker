@@ -12,7 +12,7 @@ const DEFAULT_MULTI = {
 };
 
 export default function MultiSelectSpecEditor({
-  field,
+  target,
   spec,
   onChange,
   options,
@@ -90,12 +90,12 @@ export default function MultiSelectSpecEditor({
         <input
           className="form-check-input"
           type="radio"
-          name={`${field.id}-items`}
-          id={`${field.id}-items-all`}
+          name={`${target.id}-items`}
+          id={`${target.id}-items-all`}
           checked={itemMode === 'all'}
           onChange={() => handleItemMode('all')}
         />
-        <label className="form-check-label" htmlFor={`${field.id}-items-all`}>
+        <label className="form-check-label" htmlFor={`${target.id}-items-all`}>
           すべて
           {hasList && <span className="text-secondary ms-1">（{list.length}件）</span>}
         </label>
@@ -104,12 +104,12 @@ export default function MultiSelectSpecEditor({
         <input
           className="form-check-input"
           type="radio"
-          name={`${field.id}-items`}
-          id={`${field.id}-items-selected`}
+          name={`${target.id}-items`}
+          id={`${target.id}-items-selected`}
           checked={itemMode === 'selected'}
           onChange={() => handleItemMode('selected')}
         />
-        <label className="form-check-label" htmlFor={`${field.id}-items-selected`}>
+        <label className="form-check-label" htmlFor={`${target.id}-items-selected`}>
           対象を個別に指定
         </label>
       </div>
@@ -138,9 +138,7 @@ export default function MultiSelectSpecEditor({
           ) : (
             <>
               <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
-                <span className="small text-secondary">
-                  対象: {n} 件
-                </span>
+                <span className="small text-secondary">対象: {n} 件</span>
                 <button type="button" className="btn btn-sm btn-outline-secondary" onClick={selectAll}>
                   全選択
                 </button>
@@ -173,14 +171,18 @@ export default function MultiSelectSpecEditor({
                     <input
                       className="form-check-input"
                       type="checkbox"
-                      id={`${field.id}-opt-${index}`}
+                      id={`${target.id}-opt-${index}`}
                       checked={selectedSet.has(option.value)}
                       onChange={() => toggleItem(option.value)}
                     />
-                    <label className="form-check-label" htmlFor={`${field.id}-opt-${index}`}>
-                      <span className="jm-value">{option.value}</span>
-                      {option.label !== option.value && (
-                        <span className="text-secondary ms-2 small">{option.label}</span>
+                    <label className="form-check-label" htmlFor={`${target.id}-opt-${index}`}>
+                      <span className="fw-semibold">{option.label}</span>
+                      {option.values && (
+                        <span className="text-secondary ms-2 small">
+                          {target.parameterFieldIds
+                            .map((fieldId) => `${fieldId}=${option.values?.[fieldId] ?? ''}`)
+                            .join(' / ')}
+                        </span>
                       )}
                     </label>
                   </div>
@@ -212,12 +214,12 @@ export default function MultiSelectSpecEditor({
             <input
               className="form-check-input"
               type="radio"
-              name={`${field.id}-size`}
-              id={`${field.id}-size-all`}
+              name={`${target.id}-size`}
+              id={`${target.id}-size-all`}
               checked={multi.sizeMode !== 'fixed'}
               onChange={() => updateMulti({ sizeMode: 'all' })}
             />
-            <label className="form-check-label" htmlFor={`${field.id}-size-all`}>
+            <label className="form-check-label" htmlFor={`${target.id}-size-all`}>
               1〜{n}個
             </label>
           </div>
@@ -225,12 +227,12 @@ export default function MultiSelectSpecEditor({
             <input
               className="form-check-input"
               type="radio"
-              name={`${field.id}-size`}
-              id={`${field.id}-size-fixed`}
+              name={`${target.id}-size`}
+              id={`${target.id}-size-fixed`}
               checked={multi.sizeMode === 'fixed'}
               onChange={() => updateMulti({ sizeMode: 'fixed', size: 1 })}
             />
-            <label className="form-check-label" htmlFor={`${field.id}-size-fixed`}>
+            <label className="form-check-label" htmlFor={`${target.id}-size-fixed`}>
               個数を指定
             </label>
           </div>
@@ -246,11 +248,11 @@ export default function MultiSelectSpecEditor({
 
         {multi.sizeMode === 'fixed' && (
           <div className="col-4">
-            <label className="form-label small mb-1" htmlFor={`${field.id}-size-value`}>
+            <label className="form-label small mb-1" htmlFor={`${target.id}-size-value`}>
               選択数
             </label>
             <input
-              id={`${field.id}-size-value`}
+              id={`${target.id}-size-value`}
               type="number"
               className="form-control"
               min={1}
@@ -278,12 +280,12 @@ export default function MultiSelectSpecEditor({
           <input
             className="form-check-input"
             type="radio"
-            name={`${field.id}-order`}
-            id={`${field.id}-order-perm`}
+            name={`${target.id}-order`}
+            id={`${target.id}-order-perm`}
             checked={multi.order !== 'combination'}
             onChange={() => updateMulti({ order: 'permutation' })}
           />
-          <label className="form-check-label" htmlFor={`${field.id}-order-perm`}>
+          <label className="form-check-label" htmlFor={`${target.id}-order-perm`}>
             順列（順序を区別）
           </label>
         </div>
@@ -291,12 +293,12 @@ export default function MultiSelectSpecEditor({
           <input
             className="form-check-input"
             type="radio"
-            name={`${field.id}-order`}
-            id={`${field.id}-order-comb`}
+            name={`${target.id}-order`}
+            id={`${target.id}-order-comb`}
             checked={multi.order === 'combination'}
             onChange={() => updateMulti({ order: 'combination' })}
           />
-          <label className="form-check-label" htmlFor={`${field.id}-order-comb`}>
+          <label className="form-check-label" htmlFor={`${target.id}-order-comb`}>
             組合せ（順序を無視）
           </label>
         </div>
@@ -306,11 +308,11 @@ export default function MultiSelectSpecEditor({
         <input
           className="form-check-input"
           type="checkbox"
-          id={`${field.id}-empty`}
+          id={`${target.id}-empty`}
           checked={Boolean(multi.includeEmpty)}
           onChange={(event) => updateMulti({ includeEmpty: event.target.checked })}
         />
-        <label className="form-check-label" htmlFor={`${field.id}-empty`}>
+        <label className="form-check-label" htmlFor={`${target.id}-empty`}>
           空選択（0件）も含める
         </label>
       </div>
@@ -318,17 +320,17 @@ export default function MultiSelectSpecEditor({
       <div className="mt-3 small">
         {!hasList ? (
           <span className="text-secondary">
-            選択肢を取得すると、この項目だけで何通りになるかを表示します。
+            選択肢を取得すると、このグループだけで何通りになるかを表示します。
           </span>
         ) : countPreview.error ? (
           <div className="alert alert-warning py-1 px-2 mb-0">{countPreview.error}</div>
         ) : (
           <>
             <span className="text-secondary">
-              {field.hasArgs ? '現在取得した選択肢での候補数: ' : 'この項目だけで '}
+              {target.hasArgs ? '現在取得した選択肢での候補数: ' : 'このグループだけで '}
               <span className="badge text-bg-light text-dark jm-count">{countPreview.text}</span> 通り
             </span>
-            {field.hasArgs && (
+            {target.hasArgs && (
               <div className="form-text">実際は親条件ごとに展開されます。</div>
             )}
           </>
@@ -336,7 +338,7 @@ export default function MultiSelectSpecEditor({
       </div>
 
       <div className="form-text mt-1">
-        選択値はカンマ区切りの1文字列として出力されます（例: HIN001,HIN002）。
+        パラメータ項目の値は、選択行の同じ列を選択順にカンマ結合して出力されます。
       </div>
 
       {optionsWarnings.length > 0 && (
