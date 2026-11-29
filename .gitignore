@@ -4,5 +4,9 @@ out/
 .env
 .env.local
 .env.*.local
+
+# 設定SQLの実ファイル（サンプル: config/sql/load-config.example.sql）
+/config/sql/load-config.sql
+
 *.log
 .DS_Store

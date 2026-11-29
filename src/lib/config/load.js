@@ -1,6 +1,7 @@
 /**
  * 設定用テーブルから設定を読み込む。
  * 設定SQLは config/sql/load-config.sql（1ファイル・2結果セット）。
+ * 実ファイルは config/sql/load-config.example.sql をコピーして作成する。
  */
 
 import fs from 'node:fs/promises';
@@ -39,7 +40,11 @@ export async function loadConfig() {
   } catch (error) {
     const code = /** @type {{code?: string}} */ (error).code;
     if (code === 'ENOENT') {
-      throw new ConfigError(`設定SQLが見つかりません: ${sqlPath}`);
+      throw new ConfigError(`設定SQLが見つかりません: ${sqlPath}`, {
+        details: [
+          'config/sql/load-config.example.sql をコピーして config/sql/load-config.sql を作成してください（CONFIG_SQL_PATH で変更可能）',
+        ],
+      });
     }
     throw new ConfigError(`設定SQLを確認できません: ${sqlPath}`, {
       details: [error instanceof Error ? error.message : String(error)],

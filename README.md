@@ -34,6 +34,7 @@
 ```bash
 npm install
 cp .env.example .env.local
+cp config/sql/load-config.example.sql config/sql/load-config.sql
 ```
 
 `.env.local` にDB接続情報を設定します。
@@ -48,14 +49,15 @@ DB_ENCRYPT=true
 DB_TRUST_SERVER_CERTIFICATE=true
 ```
 
-接続情報はリポジトリにコミットしないでください。
+接続情報はリポジトリにコミットしないでください。  
+`config/sql/load-config.sql` はローカル用の実ファイルのため、同様にコミットしないでください（`.gitignore` 済み）。
 
 ---
 
 ## 設定読み込みSQL
 
 設定は **同じSQL Serverの設定用テーブル** から読み込みます。  
-`config/sql/load-config.sql` に、**2つの結果セット**を返すSQLを書きます。
+`config/sql/load-config.example.sql` をコピーして `config/sql/load-config.sql` を作成し、**2つの結果セット**を返すSQLを書きます。
 
 ```text
 1つ目: 検索条件項目（パラメータ項目＋ラベル項目）
@@ -270,7 +272,8 @@ MULTI_SELECT_EMPTY=empty
 ## ディレクトリ構成
 
 ```text
-config/sql/load-config.sql   設定読み込みSQL（1ファイル・2結果セット）
+config/sql/load-config.example.sql  設定読み込みSQLのサンプル（コピーして load-config.sql を作成）
+config/sql/load-config.sql          実際の設定読み込みSQL（ローカル用・gitignore対象）
 docs/SPEC.md                 仕様書
 src/app/                     画面・APIルート
 src/components/              画面コンポーネント（Bootstrap）

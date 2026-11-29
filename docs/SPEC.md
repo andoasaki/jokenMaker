@@ -68,6 +68,8 @@ DBへ接続するのは以下のみ。
 config/sql/load-config.sql
 ```
 
+- サンプルは `config/sql/load-config.example.sql`。コピーして `config/sql/load-config.sql` を作成する（`.env.example` と同じ扱い）
+- `config/sql/load-config.sql` は `.gitignore` 対象（ローカル用の実ファイル）
 - 環境変数 `CONFIG_SQL_PATH` で変更可能
 - 1つ目の結果セット: 検索条件項目
 - 2つ目の結果セット: ドロップダウン設定
@@ -692,7 +694,8 @@ TC000003,A,
 jokenMaker/
 ├─ config/
 │  └─ sql/
-│     └─ load-config.sql
+│     ├─ load-config.example.sql  サンプル（コピーして load-config.sql を作成）
+│     └─ load-config.sql          実ファイル（gitignore対象）
 ├─ docs/
 │  └─ SPEC.md
 ├─ src/
@@ -764,7 +767,7 @@ jokenMaker/
 ### 16.1 環境変数
 
 ```env
-# 設定SQL
+# 設定SQL（実ファイルは load-config.example.sql をコピーして作成）
 CONFIG_SQL_PATH=config/sql/load-config.sql
 
 # 生成上限
